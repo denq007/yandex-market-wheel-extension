@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Колесо призов — Автокликер (Яндекс Маркет)",
+  "version": "1.0.0",
+  "description": "Собирает ежедневные монетки и прокручивает колесо призов на Яндекс Маркете с историей промокодов и стопом на ценных призах.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs",
+    "notifications",
+    "clipboardRead"
+  ],
+  "host_permissions": [
+    "https://market.yandex.ru/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Колесо призов — Автокликер",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://market.yandex.ru/kolesoprizov*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://market.yandex.ru/live*"
+      ],
+      "js": [
+        "live.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
