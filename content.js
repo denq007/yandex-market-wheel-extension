@@ -119,10 +119,10 @@
     chrome.runtime.sendMessage({ type: 'NOTIFY', title, message }).catch(() => {});
   }
 
-  // Гибкий сбор ежедневных монеток ("Монетки за вход")
-  // Если после обнуления таймера Яндекс покажет другую кнопку — поправь DAILY_CLAIM_BTN_RE.
-  const DAILY_CLAIM_BTN_RE = /^(Забрать|Получить|Забрать монетки|Хорошо|Ок|К колесу|Закрыть)$/i;
-
+  // Проверенные вживую селекторы модалки «Монетки за вход»:
+  //   кнопка открытия: button[data-auto="control_button_daily"]
+  //   кнопка сбора:    button[data-auto="take_reward"] (aria-label="Получить награду", внутри картинка без текста)
+  //   кнопка закрытия: К колесу / Закрыть
   async function tryClaimDailyCoins() {
     if (isCaptchaPresent()) {
       sendNotify('Колесо призов: капча', 'Нужно пройти проверку вручную.');
@@ -131,17 +131,20 @@
     }
 
     const root = getWidgetRoot();
-    const dailyBtn = [...root.querySelectorAll('button')].find((b) =>
-      /Монетки\s*за\s*вход/i.test(b.innerText || '')
-    );
+    const dailyBtn =
+      root.querySelector('button[data-auto="control_button_daily"]') ||
+      [...root.querySelectorAll('button')].find((b) =>
+        /Монетки\s*за\s*вход/i.test(b.innerText || '')
+      );
 
     if (!dailyBtn) {
       log('Кнопка «Монетки за вход» не найдена');
-      return { ok: true, claimedDaily: false, reason: 'no_daily_btn' };
+      await saveState({ statusText: 'Кнопка «Монетки за вход» не найдена' });
+      return { ok: false, claimedDaily: false, reason: 'no_daily_btn' };
     }
 
     const btnText = (dailyBtn.innerText || '').replace(/\s+/g, ' ').trim();
-    // Если есть таймер HH:MM:SS — ещё рано
+    // Если на кнопке активный таймер HH:MM:SS — ещё рано
     if (/\d{1,2}:\d{2}:\d{2}/.test(btnText)) {
       log('Ежедневные монетки на таймере:', btnText);
       const timerMatch = btnText.match(/\d{1,2}:\d{2}:\d{2}/);
@@ -156,49 +159,95 @@
       return { ok: true, claimedDaily: false, reason: 'daily_btn_disabled' };
     }
 
-    const before = getCoinBalance();
-    log('Нажимаем «Монетки за вход»...');
-    dailyBtn.click();
-    await sleep(1200);
-
-    // Ищем кнопку подтверждения внутри открывшейся модалки
-    let clickedClaim = null;
-    for (let i = 0; i < 6; i++) {
-      const claimBtn = findButtonByExactText(DAILY_CLAIM_BTN_RE);
-      if (claimBtn && !/Монетки\s*за\s*вход/i.test(claimBtn.innerText || '')) {
-        clickedClaim = (claimBtn.getAttribute('aria-label') || claimBtn.textContent || '').trim();
-        claimBtn.click();
-        log('Нажали в модалке ежедневных:', clickedClaim);
-        await sleep(800);
-        break;
-      }
-      await sleep(500);
+    // Закрываем любую открытую модалку, если она мешает
+    const leftover = findButtonByExactText(/^(К колесу|Закрыть|Ладно)$/i);
+    if (leftover && !root.querySelector('button[data-auto="take_reward"]')) {
+      leftover.click();
+      await sleep(450);
     }
 
-    const after = getCoinBalance();
+    const before = getCoinBalance();
+    // Открываем модалку «Монетки за вход», если ещё не открыта
+    let takeBtn = root.querySelector('button[data-auto="take_reward"], button[aria-label="Получить награду"]');
+    if (!takeBtn) {
+      log('Нажимаем «Монетки за вход»...');
+      dailyBtn.click();
+      for (let i = 0; i < 10; i++) {
+        await sleep(400);
+        takeBtn =
+          document.querySelector('button[data-auto="take_reward"]') ||
+          document.querySelector('button[aria-label="Получить награду"]');
+        if (takeBtn) break;
+      }
+    }
+
+    if (!takeBtn) {
+      log('Кнопка «Получить награду» (take_reward) не появилась');
+      await saveState({ statusText: 'Не нашёл кнопку «Получить награду» в модалке' });
+      return { ok: false, claimedDaily: false, reason: 'no_take_reward_btn' };
+    }
+
+    if (takeBtn.disabled) {
+      const waitText = (takeBtn.innerText || '').replace(/\s+/g, ' ').trim();
+      const tMatch = waitText.match(/\d{1,2}:\d{2}:\d{2}/);
+      await saveState({
+        statusText: tMatch ? `До ежедневных монеток: ${tMatch[0]}` : 'Ежедневная награда уже забрана',
+        lastBalance: getCoinBalance()
+      });
+      const closeBtn = findButtonByExactText(/^К колесу$/i) || findButtonByExactText(/^Закрыть$/i);
+      if (closeBtn) closeBtn.click();
+      return { ok: true, claimedDaily: false, reason: 'already_claimed', timer: tMatch?.[0] || null };
+    }
+
+    log('Нажимаем «Получить награду»...');
+    takeBtn.click();
+
+    // Ждём начисления монеток (обновления баланса или отключения кнопки take_reward)
+    let after = before;
+    for (let i = 0; i < 12; i++) {
+      await sleep(400);
+      after = getCoinBalance();
+      if ((after !== null && before !== null && after > before) || takeBtn.disabled) {
+        break;
+      }
+    }
+
+    // Аккуратно закрываем модалку через «К колесу» / «Закрыть»
+    await sleep(300);
+    const closeAfter = findButtonByExactText(/^К колесу$/i) || findButtonByExactText(/^Закрыть$/i);
+    if (closeAfter) {
+      closeAfter.click();
+      await sleep(450);
+    }
+
     const diff = before !== null && after !== null ? after - before : null;
+    const claimed = Boolean((diff !== null && diff > 0) || takeBtn.disabled);
+
     await saveState({
       lastBalance: after,
       lastRunAt: new Date().toISOString(),
       statusText: diff !== null && diff > 0
-        ? `Собрано ежедневных: +${diff} (баланс: ${after})`
-        : `Ежедневные проверены (баланс: ${after})`
+        ? `Собрано ежедневных: +${diff} 🪙 (баланс: ${after})`
+        : claimed
+          ? `Ежедневная награда получена (баланс: ${after})`
+          : `Ежедневные проверены (баланс: ${after})`
     });
 
-    if (diff !== null && diff > 0) {
+    if (claimed) {
+      const gained = diff !== null && diff > 0 ? diff : 0;
       await pushHistory({
         ts: new Date().toISOString(),
         before,
         after,
-        delta: diff,
-        prize: `Ежедневные монетки (+${diff})`,
+        delta: gained,
+        prize: gained > 0 ? `Ежедневные монетки (+${gained})` : 'Ежедневные монетки (получено)',
         promo: null,
         valuable: false
       });
-      sendNotify('Колесо призов', `Собраны ежедневные монетки: +${diff} (баланс: ${after})`);
+      sendNotify('Колесо призов', gained > 0 ? `Собраны ежедневные монетки: +${gained} (баланс: ${after})` : 'Ежедневные монетки получены!');
     }
 
-    return { ok: true, claimedDaily: Boolean(clickedClaim || (diff && diff > 0)), before, after, delta: diff };
+    return { ok: true, claimedDaily: claimed, before, after, delta: diff };
   }
 
   async function waitForResultModal(timeoutMs = 45000) {
@@ -380,9 +429,11 @@
     // Открываем «Призы», если кнопка «Пригласить друга» ещё не видна
     let inviteBtn = findButtonByExactText(/Пригласить друга/i);
     if (!inviteBtn) {
-      const prizesBtn = [...root.querySelectorAll('button')].find((b) =>
-        /^Призы$/i.test((b.innerText || '').trim())
-      );
+      const prizesBtn =
+        root.querySelector('button[data-auto="control_button_gifts"]') ||
+        [...root.querySelectorAll('button')].find((b) =>
+          /^Призы$/i.test((b.innerText || '').trim())
+        );
       if (!prizesBtn) {
         return { ok: false, error: 'Кнопка «Призы» не найдена.' };
       }
