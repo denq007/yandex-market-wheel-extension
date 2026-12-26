@@ -1,8 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Колесо призов — Автокликер (Яндекс Маркет)",
-  "version": "1.0.1",
-  "description": "Собирает ежедневные монетки и прокручивает колесо призов на Яндекс Маркете с историей промокодов и стопом на ценных призах.",
+  "version": "1.0.2",
+  "description": "Собирает ежедневные монетки, прокручивает колесо, переключает эфиры и ловит новых зверьков Яндекс Маркета.",
+  "icons": {
+    "128": "icon128.png"
+  },
   "permissions": [
     "storage",
     "alarms",
@@ -11,7 +14,9 @@
     "clipboardRead"
   ],
   "host_permissions": [
-    "https://market.yandex.ru/*"
+    "https://market.yandex.ru/*",
+    "https://vk.ru/*",
+    "https://vk.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -21,6 +26,16 @@
     "default_popup": "popup.html"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "https://market.yandex.ru/kolesoprizov*"
+      ],
+      "js": [
+        "wheel_interceptor.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "https://market.yandex.ru/kolesoprizov*"
@@ -36,6 +51,25 @@
       ],
       "js": [
         "live.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://market.yandex.ru/pets*"
+      ],
+      "js": [
+        "pets.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://vk.ru/*",
+        "https://vk.com/*"
+      ],
+      "js": [
+        "vk_watch.js"
       ],
       "run_at": "document_idle"
     }

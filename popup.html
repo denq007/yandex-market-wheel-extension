@@ -37,8 +37,23 @@
       <input type="number" id="threshold" min="10" step="10" value="1000" />
     </label>
     <label class="row">
+      <span>Старт по времени</span>
+      <span style="display:flex;align-items:center;gap:6px;">
+        <input type="time" id="scheduleTime" value="23:00" style="padding:3px 5px;border:1px solid #d0d7de;border-radius:6px;font-size:12px;" />
+        <input type="checkbox" id="scheduleEnabled" />
+      </span>
+    </label>
+    <label class="row">
       <span>Крутить без остановок</span>
       <input type="checkbox" id="spinWithoutStop" />
+    </label>
+    <label class="row">
+      <span>Фаст-мод (перехват + reload)</span>
+      <input type="checkbox" id="fastMode" />
+    </label>
+    <label class="row">
+      <span>Стоп при сундуке (150 🪙)</span>
+      <input type="checkbox" id="stopOnChest" />
     </label>
     <label class="row">
       <span>Автопереход на новый эфир</span>
@@ -48,6 +63,29 @@
       <span>Логи отладки (console)</span>
       <input type="checkbox" id="debugMode" />
     </label>
+  </section>
+
+  <section class="settings">
+    <div class="section-title">Ловец зверьков ВК (бета)</div>
+    <label class="row">
+      <span>Следить за темой ВК</span>
+      <input type="checkbox" id="vkWatchEnabled" />
+    </label>
+    <label class="row">
+      <span>Интервал (сек, ≥ 30)</span>
+      <input type="number" id="vkInterval" min="30" step="5" value="45" />
+    </label>
+    <label class="col">
+      <span class="meta">Кого ищем (через запятую):</span>
+      <input type="text" id="missingPets" class="text-input" />
+    </label>
+    <div id="vkStatus" class="meta"></div>
+    <button id="openVkBtn" class="secondary full" style="margin:6px 0 0;">Открыть 6 живых групп ВК</button>
+    <label class="col" style="margin-top:6px;">
+      <span class="meta">Локальная рассылка в открытые вкладки ВК:</span>
+      <textarea id="vkPostText" class="text-input" rows="3" placeholder="Вставь текст поста/ссылок для отправки..."></textarea>
+    </label>
+    <button id="sendVkPostBtn" class="secondary full" style="margin:2px 0 0;">Отправить в открытые группы ВК</button>
   </section>
 
   <section class="history-section">

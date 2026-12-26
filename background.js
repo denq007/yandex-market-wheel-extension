@@ -1,13 +1,33 @@
 const WHEEL_URL = 'https://market.yandex.ru/kolesoprizov?track=menu&source=unknown';
 const ALARM_NAME = 'ym_wheel_daily_check';
+const SCHEDULE_ALARM_NAME = 'ym_wheel_scheduled_spin';
 
 const DEFAULT_SETTINGS = {
   autoDaily: true,
   autoSpinThreshold: 1000,
+  scheduleEnabled: false,
+  scheduleTime: '23:00',
   spinWithoutStop: true,
+  fastMode: false,
+  stopOnChest: true,
   autoNextLive: true,
+  vkWatchEnabled: false,
+  vkWatchIntervalSec: 45,
+  missingPets: 'Пиксель, Конспирун, Ириска, Пломбир, Дон Педро, Жерар, Дзэнни, Аристарх, Нудлс',
   debug: false
 };
+const DEFAULT_VK_PAGES = [
+  'https://vk.ru/topic-189443731_71086804?offset=last',
+  'https://vk.ru/4e_3a_qpujibm',
+  'https://vk.ru/wall-136481372_72646',
+  'https://vk.ru/change_animals',
+  'https://vk.ru/zverkiyandex',
+  'https://vk.ru/club244056039'
+];
+const VERIFY_GAP_MS = 2800;
+const verifyQueue = [];
+let activeVerify = null; // { item, tabId, vkTabId, timer }
+let verifyStoppedByCaptcha = false;
 
 function todayKey() {
   const d = new Date();
@@ -26,6 +46,8 @@ async function getStorage() {
     lastRunAt: null,
     lastChestLink: null,
     liveStatus: null,
+    vkStatus: null,
+    vkPostText: '',
     statusText: 'Ожидание',
     isRunning: false
   });
@@ -36,9 +58,11 @@ async function getStorage() {
 function notify(title, message) {
   chrome.notifications.create({
     type: 'basic',
-    iconUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/j0sAAAAASUVORK5CYII=',
+    iconUrl: chrome.runtime.getURL('icon128.png'),
     title,
     message
+  }, () => {
+    void chrome.runtime.lastError;
   });
 }
 
@@ -103,11 +127,36 @@ async function runDailyFlowIfNeeded(force = false) {
   return res;
 }
 
+async function syncScheduledSpinAlarm() {
+  const data = await getStorage();
+  await chrome.alarms.clear(SCHEDULE_ALARM_NAME);
+  if (!data.settings.scheduleEnabled) return null;
+
+  const match = String(data.settings.scheduleTime || '23:00').match(/^(\d{1,2}):(\d{2})$/);
+  const hh = match ? Math.min(23, Math.max(0, parseInt(match[1], 10))) : 23;
+  const mm = match ? Math.min(59, Math.max(0, parseInt(match[2], 10))) : 0;
+
+  const now = new Date();
+  const next = new Date(now);
+  next.setHours(hh, mm, 0, 0);
+  if (next.getTime() <= now.getTime() + 1000) {
+    next.setDate(next.getDate() + 1);
+  }
+
+  chrome.alarms.create(SCHEDULE_ALARM_NAME, { when: next.getTime() });
+  const label = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  await chrome.storage.local.set({
+    statusText: `Запланирован старт на ${label} (${next.toLocaleDateString('ru-RU')})`
+  });
+  return { when: next.getTime(), label };
+}
+
 async function ensureAlarm() {
   const existing = await chrome.alarms.get(ALARM_NAME);
   if (!existing) {
     chrome.alarms.create(ALARM_NAME, { periodInMinutes: 30 });
   }
+  await syncScheduledSpinAlarm();
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -124,13 +173,159 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) {
     await runDailyFlowIfNeeded(false);
+  } else if (alarm.name === SCHEDULE_ALARM_NAME) {
+    const data = await getStorage();
+    if (!data.settings.scheduleEnabled) return;
+    notify('Колесо призов: старт по расписанию', `Запускаю прокрутку (${data.settings.scheduleTime || '23:00'})`);
+    await sendToWheelTab({ type: 'START_SPIN', settings: data.settings }, true);
+    // Переставляем будильник на следующий день
+    await syncScheduledSpinAlarm();
   }
 });
+
+async function saveCheckedPet(petCode, record) {
+  const { checkedPetCodes = {} } = await chrome.storage.local.get({ checkedPetCodes: {} });
+  checkedPetCodes[petCode] = record;
+  // Ограничиваем кэш 500 последними записями
+  const keys = Object.keys(checkedPetCodes);
+  if (keys.length > 500) {
+    keys.sort((a, b) => (checkedPetCodes[a].checkedAt || 0) - (checkedPetCodes[b].checkedAt || 0));
+    for (const k of keys.slice(0, keys.length - 500)) delete checkedPetCodes[k];
+  }
+  await chrome.storage.local.set({ checkedPetCodes });
+}
+
+function sendBadgeUpdate(vkTabId, petCode, result) {
+  if (!vkTabId) return;
+  chrome.tabs.sendMessage(vkTabId, { type: 'PET_BADGE_UPDATE', petCode, result }).catch(() => {});
+}
+
+async function processNextVerify() {
+  if (activeVerify || verifyStoppedByCaptcha || verifyQueue.length === 0) return;
+  const entry = verifyQueue.shift();
+  const { item, vkTabId } = entry;
+
+  const { checkedPetCodes = {} } = await chrome.storage.local.get({ checkedPetCodes: {} });
+  if (checkedPetCodes[item.petCode]) {
+    sendBadgeUpdate(vkTabId, item.petCode, checkedPetCodes[item.petCode]);
+    setTimeout(processNextVerify, 200);
+    return;
+  }
+
+  let tab;
+  try {
+    tab = await chrome.tabs.create({ url: item.url, active: false });
+  } catch (e) {
+    setTimeout(processNextVerify, VERIFY_GAP_MS);
+    return;
+  }
+
+  const timer = setTimeout(async () => {
+    if (!activeVerify || activeVerify.tabId !== tab.id) return;
+    const record = {
+      actualPet: null,
+      claimedPet: item.claimedPet,
+      status: 'unknown',
+      mismatch: false,
+      checkedAt: Date.now()
+    };
+    await saveCheckedPet(item.petCode, record);
+    sendBadgeUpdate(vkTabId, item.petCode, record);
+    chrome.tabs.remove(tab.id).catch(() => {});
+    activeVerify = null;
+    setTimeout(processNextVerify, VERIFY_GAP_MS);
+  }, 15000);
+
+  activeVerify = { item, tabId: tab.id, vkTabId, timer };
+}
+
+async function removePetFromMissingList(petName) {
+  if (!petName) return;
+  const data = await getStorage();
+  const target = petName.trim().toLowerCase();
+  const list = String(data.settings.missingPets || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // Учитываем синоним Дзэнни / Дзенни
+  const filtered = list.filter((name) => {
+    const n = name.toLowerCase();
+    if (target === 'дзэнни' && (n === 'дзенни' || n === 'дзэнни')) return false;
+    return n !== target;
+  });
+  if (filtered.length !== list.length) {
+    await chrome.storage.local.set({
+      settings: { ...data.settings, missingPets: filtered.join(', ') }
+    });
+  }
+}
+
+async function handlePetVerifyResult(msg, senderTabId) {
+  if (!activeVerify || activeVerify.item.petCode !== msg.petCode) {
+    return { shouldClaim: false };
+  }
+
+  const { item, tabId, vkTabId, timer } = activeVerify;
+  clearTimeout(timer);
+  activeVerify = null;
+
+  const actualPet = msg.actualPet || null;
+  const status = msg.status || 'unknown';
+  const mismatch = Boolean(actualPet && item.claimedPet && actualPet !== item.claimedPet);
+  const record = {
+    actualPet,
+    claimedPet: item.claimedPet,
+    status,
+    mismatch,
+    checkedAt: Date.now()
+  };
+
+  await saveCheckedPet(item.petCode, record);
+  sendBadgeUpdate(vkTabId, item.petCode, record);
+
+  const from = item.source ? ` из vk.ru${item.source}` : '';
+
+  if (status === 'captcha') {
+    verifyStoppedByCaptcha = true;
+    verifyQueue.length = 0;
+    chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    if (vkTabId) chrome.tabs.sendMessage(vkTabId, { type: 'VK_VERIFY_PAUSED', reason: 'капча на Маркете' }).catch(() => {});
+    notify('Капча на Яндекс Маркете!', 'Очередь проверки остановлена — пройди капчу вручную.');
+    await chrome.storage.local.set({ vkStatus: 'Маркет: капча — очередь остановлена!' });
+    return { shouldClaim: false };
+  }
+
+  if (!mismatch && status === 'free' && actualPet === item.claimedPet) {
+    // ПОДТВЕРЖДЕНО! Фокусируем вкладку, убираем зверька из списка поиска и шлём уведомление
+    await removePetFromMissingList(actualPet);
+    chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    notify(`✅ Подтверждён ${actualPet}!`, `Настоящая свободная ссылка${from} (убран из поиска)`);
+    await chrome.storage.local.set({ vkStatus: `✅ Найден ${actualPet}${from} — убран из поиска!` });
+    setTimeout(processNextVerify, VERIFY_GAP_MS);
+    return { shouldClaim: true };
+  }
+
+  // Не совпал / уже забрали / истёк / уже есть — сразу закрываем фоновую вкладку
+  chrome.tabs.remove(tabId).catch(() => {});
+  if (mismatch) {
+    await chrome.storage.local.set({ vkStatus: `❌ Фейк (${item.claimedPet} → ${actualPet})${from}` });
+  } else if (status === 'claimed' || status === 'expired') {
+    await chrome.storage.local.set({ vkStatus: `⌛ Забрали: ${actualPet || item.claimedPet}${from}` });
+  } else if (status === 'own') {
+    await chrome.storage.local.set({ vkStatus: `ℹ️ Уже есть: ${actualPet || item.claimedPet}${from}` });
+  }
+
+  setTimeout(processNextVerify, VERIFY_GAP_MS);
+  return { shouldClaim: false };
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.type === 'START_SPIN') {
       const data = await getStorage();
+      if (data.settings.fastMode) {
+        await chrome.storage.local.set({ isRunning: true, fastSpinsDone: 0 });
+      }
       const res = await sendToWheelTab({ type: 'START_SPIN', settings: data.settings }, true);
       sendResponse(res);
     } else if (msg.type === 'STOP_SPIN') {
@@ -140,9 +335,95 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } else if (msg.type === 'RUN_DAILY') {
       const res = await runDailyFlowIfNeeded(true);
       sendResponse(res);
+    } else if (msg.type === 'UPDATE_SCHEDULE') {
+      const info = await syncScheduledSpinAlarm();
+      sendResponse({ ok: true, info });
     } else if (msg.type === 'GET_CHEST_LINK') {
       const res = await sendToWheelTab({ type: 'GET_CHEST_LINK' }, true);
       sendResponse(res);
+    } else if (msg.type === 'ENQUEUE_PET_VERIFY') {
+      verifyStoppedByCaptcha = false;
+      const vkTabId = sender?.tab?.id || null;
+      const items = Array.isArray(msg.items) ? msg.items : [];
+      for (const item of items) {
+        if (!item?.petCode || !item?.url) continue;
+        const dupInQueue = verifyQueue.some((q) => q.item.petCode === item.petCode);
+        const dupActive = activeVerify && activeVerify.item.petCode === item.petCode;
+        if (!dupInQueue && !dupActive) {
+          verifyQueue.push({ item, vkTabId });
+        }
+      }
+      processNextVerify();
+      sendResponse({ ok: true, queued: verifyQueue.length });
+    } else if (msg.type === 'PET_VERIFY_RESULT') {
+      const res = await handlePetVerifyResult(msg, sender?.tab?.id || null);
+      sendResponse(res);
+    } else if (msg.type === 'OPEN_PET_LINK') {
+      if (msg.url && /^https:\/\/market\.yandex\.ru\/pets\?pet_code=/i.test(msg.url)) {
+        await chrome.tabs.create({ url: msg.url, active: true });
+        const from = msg.source ? ` из vk.ru${msg.source}` : '';
+        notify(`Найден ${msg.name || 'зверёк'}!`, `Открываю ссылку${from}...`);
+      }
+      sendResponse({ ok: true });
+    } else if (msg.type === 'OPEN_VK_TOPIC') {
+      for (const targetUrl of DEFAULT_VK_PAGES) {
+        const base = targetUrl.split('?')[0];
+        const existing = await chrome.tabs.query({ url: `${base}*` });
+        if (existing.length > 0) {
+          await chrome.tabs.update(existing[0].id, { active: false });
+        } else {
+          await chrome.tabs.create({ url: targetUrl, active: false });
+        }
+      }
+      sendResponse({ ok: true, count: DEFAULT_VK_PAGES.length });
+    } else if (msg.type === 'POST_TO_VK_TABS') {
+      const text = String(msg.text || '').trim();
+      if (!text) {
+        sendResponse({ ok: false, error: 'Пустой текст' });
+        return;
+      }
+      const tabs = await chrome.tabs.query({ url: ['https://vk.ru/*', 'https://vk.com/*'] });
+      let sent = 0;
+      let skipped = 0;
+      let stoppedCaptcha = false;
+      const details = [];
+      for (const tab of tabs) {
+        if (!tab.url || !/\/(topic-|wall-136481372_72646|4e_3a_qpujibm|club244056039|zverkiyandex|obmenzverkami|club244083132|obmen_zveri|club240279076|change_animals)(\/|$|\?)/i.test(tab.url)) {
+          continue;
+        }
+        const slug = tab.url.replace(/^https:\/\/vk\.(ru|com)\//, '').split('?')[0];
+        try {
+          const r = await chrome.tabs.sendMessage(tab.id, { type: 'VK_POST_COMMENT', text });
+          console.log('[YM-VK-Post]', slug, r);
+          if (r && r.reason === 'captcha') {
+            stoppedCaptcha = true;
+            details.push(`${slug}: капча`);
+            notify('Рассылка ВК: капча!', `Остановлено на ${slug}`);
+            break;
+          }
+          if (r && r.ok) {
+            sent += 1;
+            details.push(`${slug}: OK (${r.via || 'send'})`);
+          } else {
+            skipped += 1;
+            details.push(`${slug}: ${r?.reason || 'skip'}`);
+          }
+        } catch (e) {
+          skipped += 1;
+          const shortErr = /receiving end does not exist/i.test(e.message) ? 'обнови вкладку' : e.message.slice(0, 35);
+          console.log('[YM-VK-Post]', slug, 'ERR:', e.message);
+          details.push(`${slug}: ${shortErr}`);
+        }
+        await new Promise((r) => setTimeout(r, 3500));
+      }
+      if (details.length === 0) {
+        details.push('нет открытых отслеживаемых вкладок ВК');
+      }
+      const summary = stoppedCaptcha
+        ? `Капча! OK: ${sent}, пропуск: ${skipped} | ${details.join('; ')}`
+        : `OK: ${sent}, пропуск: ${skipped} | ${details.join('; ')}`;
+      await chrome.storage.local.set({ vkStatus: summary });
+      sendResponse({ ok: true, sent, skipped, stoppedCaptcha, summary, details });
     } else if (msg.type === 'NOTIFY') {
       notify(msg.title || 'Колесо призов', msg.message || '');
       sendResponse({ ok: true });

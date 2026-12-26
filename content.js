@@ -3,6 +3,84 @@
   let running = false;
   let debugMode = false;
 
+  let pendingSpinResolve = null;
+
+  function looksLikeWheelSpinPayload(url, payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    const raw = JSON.stringify(payload);
+    const urlMatch = /spin|wheel|koleso|prize|reward|resolve|game|lottery/i.test(url || '');
+    const bodyMatch = /закрытый сундук|промокод|скидка|монет|звер|приз|reward|promo|prize|wheel/i.test(raw);
+    return urlMatch && bodyMatch;
+  }
+
+  function parseSpinPayload(payload) {
+    const raw = JSON.stringify(payload || {});
+    const textParts = [];
+    const promoCandidates = [];
+
+    (function walk(node, keyName = '') {
+      if (!node) return;
+      if (typeof node === 'string') {
+        const clean = node.replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        if (/promo|promocode|code|voucher/i.test(keyName)) {
+          promoCandidates.push(clean);
+        }
+        if (/title|name|label|text|description|prize|reward|subtitle/i.test(keyName) && clean.length <= 160) {
+          textParts.push(clean);
+        }
+      } else if (Array.isArray(node)) {
+        for (const item of node) walk(item, keyName);
+      } else if (typeof node === 'object') {
+        for (const [k, v] of Object.entries(node)) walk(v, k);
+      }
+    })(payload);
+
+    const uniqueTexts = [...new Set(textParts)];
+    const prizeText = uniqueTexts.join(' · ').slice(0, 220) || 'Приз (фаст-мод)';
+    const promo =
+      promoCandidates.find((c) => /^[A-Z0-9]{6,16}$/i.test(c)) ||
+      extractPromoCode(prizeText) ||
+      extractPromoCode(raw) ||
+      null;
+
+    return {
+      prizeText,
+      promo,
+      valuable: isValuablePrize(prizeText),
+      chest: isClosedChest(prizeText) || isClosedChest(raw)
+    };
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || event.data?.source !== 'YM_WHEEL_INTERCEPTOR') return;
+    if (event.data.type !== 'SPIN_RESPONSE') return;
+
+    const { url, payload } = event.data;
+    log('SPIN_RESPONSE:', url, payload);
+
+    if (pendingSpinResolve && looksLikeWheelSpinPayload(url, payload)) {
+      const resolve = pendingSpinResolve;
+      pendingSpinResolve = null;
+      resolve({ url, payload });
+    }
+  });
+
+  function waitForSpinResponse(timeoutMs = 7000) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (pendingSpinResolve === onData) pendingSpinResolve = null;
+        resolve(null);
+      }, timeoutMs);
+      const onData = (data) => {
+        clearTimeout(timer);
+        resolve(data);
+      };
+      pendingSpinResolve = onData;
+    });
+  }
+
+
   const log = (...args) => {
     if (debugMode) console.log('[YM-Wheel]', ...args);
   };
@@ -362,6 +440,10 @@
 
         if (chest) {
           sendNotify('Колесо призов: сундук!', 'Выпал закрытый сундук на 150 монет — открой «Призы», чтобы скопировать ссылку.');
+          if (settings?.stopOnChest) {
+            stopReason = 'closed_chest';
+            break;
+          }
         }
 
         if (valuable) {
@@ -397,7 +479,8 @@
         insufficient_coins: `Готово (${spinsDone} спинов). Осталось ${finalBalance ?? '?'} монет`,
         stopped: `Остановлено (${spinsDone} спинов). Баланс: ${finalBalance ?? '?'}`,
         captcha: `Капча! Прокрутка остановлена (${spinsDone} спинов)`,
-        valuable_prize: `ПАУЗА: выпал ценный приз! (${spinsDone} спинов)`
+        valuable_prize: `ПАУЗА: выпал ценный приз! (${spinsDone} спинов)`,
+        closed_chest: `Прокрутка остановлена: выпал закрытый сундук (150 🪙). Спинов: ${spinsDone}`
       };
       await saveState({
         isRunning: false,
@@ -474,6 +557,147 @@
     return { ok: true, copiedToClipboard: true };
   }
 
+
+  async function waitForWheelReady(timeoutMs = 15000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (isCaptchaPresent()) return { ready: false, reason: 'captcha' };
+      const btn = getSpinButton();
+      const bal = getCoinBalance();
+      if (btn && bal !== null) return { ready: true, btn, balance: bal };
+      await sleep(300);
+    }
+    return { ready: false, reason: 'timeout' };
+  }
+
+  async function runSingleFastSpin(settings) {
+    if (running) return;
+    running = true;
+    stopRequested = false;
+    debugMode = Boolean(settings?.debug);
+
+    const ready = await waitForWheelReady(15000);
+    if (!ready.ready) {
+      running = false;
+      await saveState({
+        isRunning: false,
+        statusText: ready.reason === 'captcha' ? 'Капча! Фаст-мод остановлен' : 'Колесо не загрузилось (таймаут)'
+      });
+      if (ready.reason === 'captcha') {
+        sendNotify('Колесо призов: капча', 'Обнаружена капча — фаст-мод остановлен.');
+      }
+      return;
+    }
+
+    const st = await chrome.storage.local.get({ isRunning: false, fastSpinsDone: 0 });
+    if (!st.isRunning || stopRequested) {
+      running = false;
+      return;
+    }
+
+    const before = getCoinBalance();
+    if (before === null || before < 10) {
+      running = false;
+      await saveState({
+        isRunning: false,
+        lastBalance: before,
+        statusText: `Готово (фаст-мод, ${st.fastSpinsDone} спинов). Осталось ${before ?? '?'} монет`
+      });
+      return;
+    }
+
+    const leftoverClose = findButtonByExactText(/^(К колесу|Закрыть)$/i);
+    if (leftoverClose) {
+      leftoverClose.click();
+      await sleep(300);
+    }
+
+    const spinBtn = getSpinButton();
+    if (!spinBtn || spinBtn.disabled) {
+      running = false;
+      await saveState({ isRunning: false, statusText: 'Кнопка вращения недоступна' });
+      return;
+    }
+
+    const nextSpinNum = (st.fastSpinsDone || 0) + 1;
+    await saveState({
+      lastBalance: before,
+      lastRunAt: new Date().toISOString(),
+      statusText: `Фаст-спин #${nextSpinNum} (баланс: ${before})...`
+    });
+
+    window.postMessage({ source: 'YM_WHEEL_EXT', type: 'ARM_SPIN_CAPTURE', ttlMs: 8000 }, '*');
+    const responsePromise = waitForSpinResponse(6500);
+    spinBtn.click();
+
+    const intercepted = await responsePromise;
+    window.postMessage({ source: 'YM_WHEEL_EXT', type: 'DISARM_SPIN_CAPTURE' }, '*');
+
+    let parsed = {
+      prizeText: 'Фаст-мод (ответ не распознан — проверь Призы)',
+      promo: null,
+      valuable: false,
+      chest: false
+    };
+
+    if (intercepted) {
+      parsed = parseSpinPayload(intercepted.payload);
+      log('Распарсенный приз:', parsed);
+    } else {
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 3500) {
+        const cur = getCoinBalance();
+        if (cur !== null && before !== null && cur !== before) break;
+        if (getSpinButton()?.disabled) {
+          await sleep(600);
+          break;
+        }
+        await sleep(180);
+      }
+    }
+
+    const afterNow = getCoinBalance();
+    await pushHistory({
+      ts: new Date().toISOString(),
+      before,
+      after: afterNow,
+      delta: before !== null && afterNow !== null ? afterNow - before : null,
+      prize: parsed.prizeText,
+      promo: parsed.promo,
+      valuable: parsed.valuable,
+      chest: parsed.chest
+    });
+
+    await chrome.storage.local.set({ fastSpinsDone: nextSpinNum, lastBalance: afterNow });
+
+    if (parsed.chest) {
+      sendNotify('Колесо призов: сундук!', 'Выпал закрытый сундук на 150 монет.');
+      if (settings?.stopOnChest) {
+        running = false;
+        await saveState({ isRunning: false, statusText: `Стоп: выпал закрытый сундук (спинов: ${nextSpinNum})` });
+        return;
+      }
+    }
+
+    if (parsed.valuable) {
+      sendNotify('Ценный приз!', parsed.prizeText.slice(0, 140));
+      if (settings?.spinWithoutStop === false) {
+        running = false;
+        await saveState({ isRunning: false, statusText: `ПАУЗА! Ценный приз: ${parsed.prizeText.slice(0, 80)}` });
+        return;
+      }
+    }
+
+    const latest = await chrome.storage.local.get({ isRunning: false });
+    if (!latest.isRunning || stopRequested) {
+      running = false;
+      return;
+    }
+
+    await sleep(700 + Math.floor(Math.random() * 500));
+    location.reload();
+  }
+
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       if (msg.type === 'PING') {
@@ -487,7 +711,12 @@
           return;
         }
         // Не блокируем ответ popup на долгий цикл
-        runSpinLoop(msg.settings || {});
+        if (msg.settings?.fastMode) {
+          await saveState({ isRunning: true });
+          runSingleFastSpin(msg.settings || {});
+        } else {
+          runSpinLoop(msg.settings || {});
+        }
         sendResponse({ ok: true, started: true });
       } else if (msg.type === 'GET_CHEST_LINK') {
         const res = await getChestReferralLink();
@@ -499,7 +728,12 @@
         const threshold = Number(msg.settings?.autoSpinThreshold ?? 1000);
         if (daily.ok && bal !== null && bal >= threshold && bal >= 10 && !running) {
           log(`Баланс ${bal} >= порога ${threshold}, запускаю автопрокрутку`);
-          runSpinLoop(msg.settings || {});
+          if (msg.settings?.fastMode) {
+            await saveState({ isRunning: true, fastSpinsDone: 0 });
+            runSingleFastSpin(msg.settings || {});
+          } else {
+            runSpinLoop(msg.settings || {});
+          }
           sendResponse({ ...daily, autoSpinStarted: true, balance: bal });
         } else {
           sendResponse({ ...daily, autoSpinStarted: false, balance: bal });
@@ -507,5 +741,12 @@
       }
     })();
     return true;
+  });
+
+  // Автопродолжение фаст-мода после location.reload()
+  chrome.storage.local.get({ isRunning: false, settings: {} }).then((st) => {
+    if (st.isRunning && st.settings?.fastMode) {
+      runSingleFastSpin(st.settings);
+    }
   });
 })();

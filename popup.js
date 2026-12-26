@@ -11,9 +11,20 @@ const els = {
   copyChestBtn: document.getElementById('copyChestBtn'),
   autoDaily: document.getElementById('autoDaily'),
   threshold: document.getElementById('threshold'),
+  scheduleEnabled: document.getElementById('scheduleEnabled'),
+  scheduleTime: document.getElementById('scheduleTime'),
   stopOnValuable: document.getElementById('spinWithoutStop'),
+  fastMode: document.getElementById('fastMode'),
+  stopOnChest: document.getElementById('stopOnChest'),
   autoNextLive: document.getElementById('autoNextLive'),
   debugMode: document.getElementById('debugMode'),
+  vkWatchEnabled: document.getElementById('vkWatchEnabled'),
+  vkInterval: document.getElementById('vkInterval'),
+  missingPets: document.getElementById('missingPets'),
+  vkStatus: document.getElementById('vkStatus'),
+  openVkBtn: document.getElementById('openVkBtn'),
+  vkPostText: document.getElementById('vkPostText'),
+  sendVkPostBtn: document.getElementById('sendVkPostBtn'),
   historyList: document.getElementById('historyList'),
   clearHistoryBtn: document.getElementById('clearHistoryBtn')
 };
@@ -30,7 +41,7 @@ function fmtTime(iso) {
 }
 
 function render(state) {
-  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, statusText, isRunning } = state;
+  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, vkStatus, vkPostText, statusText, isRunning } = state;
 
   els.balanceBadge.textContent = lastBalance !== null && lastBalance !== undefined ? `${lastBalance} 🪙` : '— 🪙';
   els.statusText.textContent = statusText || 'Ожидание';
@@ -50,10 +61,27 @@ function render(state) {
   if (document.activeElement !== els.threshold) {
     els.threshold.value = settings.autoSpinThreshold ?? 1000;
   }
+  if (document.activeElement !== els.scheduleTime) {
+    els.scheduleTime.value = settings.scheduleTime ?? '23:00';
+  }
+  els.scheduleEnabled.checked = Boolean(settings.scheduleEnabled);
   els.autoDaily.checked = Boolean(settings.autoDaily);
   els.stopOnValuable.checked = settings.spinWithoutStop !== false;
+  els.fastMode.checked = Boolean(settings.fastMode);
+  els.stopOnChest.checked = settings.stopOnChest !== false;
   els.autoNextLive.checked = settings.autoNextLive !== false;
   els.debugMode.checked = Boolean(settings.debug);
+  els.vkWatchEnabled.checked = Boolean(settings.vkWatchEnabled);
+  if (document.activeElement !== els.vkInterval) {
+    els.vkInterval.value = settings.vkWatchIntervalSec ?? 45;
+  }
+  if (document.activeElement !== els.missingPets) {
+    els.missingPets.value = settings.missingPets ?? '';
+  }
+  if (document.activeElement !== els.vkPostText) {
+    els.vkPostText.value = vkPostText ?? '';
+  }
+  els.vkStatus.textContent = vkStatus || (settings.vkWatchEnabled ? 'ВК: включено — обнови открытые вкладки ВК (Cmd+R)' : 'ВК: выключено');
 
   els.historyList.innerHTML = '';
   if (!history.length) {
@@ -111,9 +139,16 @@ async function saveSettings() {
   const settings = {
     autoDaily: els.autoDaily.checked,
     autoSpinThreshold: Math.max(10, parseInt(els.threshold.value, 10) || 1000),
+    scheduleEnabled: els.scheduleEnabled.checked,
+    scheduleTime: els.scheduleTime.value || '23:00',
     spinWithoutStop: els.stopOnValuable.checked,
+    fastMode: els.fastMode.checked,
+    stopOnChest: els.stopOnChest.checked,
     autoNextLive: els.autoNextLive.checked,
-    debug: els.debugMode.checked
+    debug: els.debugMode.checked,
+    vkWatchEnabled: els.vkWatchEnabled.checked,
+    vkWatchIntervalSec: Math.max(30, parseInt(els.vkInterval.value, 10) || 45),
+    missingPets: els.missingPets.value.trim()
   };
   await chrome.storage.local.set({ settings });
 }
@@ -125,9 +160,51 @@ async function refresh() {
 
 els.autoDaily.addEventListener('change', saveSettings);
 els.threshold.addEventListener('change', saveSettings);
+els.scheduleEnabled.addEventListener('change', async () => {
+  await saveSettings();
+  await chrome.runtime.sendMessage({ type: 'UPDATE_SCHEDULE' });
+  refresh();
+});
+els.scheduleTime.addEventListener('change', async () => {
+  await saveSettings();
+  await chrome.runtime.sendMessage({ type: 'UPDATE_SCHEDULE' });
+  refresh();
+});
 els.stopOnValuable.addEventListener('change', saveSettings);
+els.fastMode.addEventListener('change', saveSettings);
+els.stopOnChest.addEventListener('change', saveSettings);
 els.autoNextLive.addEventListener('change', saveSettings);
 els.debugMode.addEventListener('change', saveSettings);
+els.vkWatchEnabled.addEventListener('change', saveSettings);
+els.vkInterval.addEventListener('change', saveSettings);
+els.missingPets.addEventListener('change', saveSettings);
+
+els.openVkBtn.addEventListener('click', async () => {
+  await chrome.runtime.sendMessage({ type: 'OPEN_VK_TOPIC' });
+});
+
+els.vkPostText.addEventListener('change', async () => {
+  await chrome.storage.local.set({ vkPostText: els.vkPostText.value });
+});
+
+els.sendVkPostBtn.addEventListener('click', async () => {
+  const text = els.vkPostText.value.trim();
+  if (!text) {
+    els.vkStatus.textContent = 'Сначала вставь текст сообщения';
+    return;
+  }
+  await chrome.storage.local.set({ vkPostText: text });
+  els.sendVkPostBtn.disabled = true;
+  els.vkStatus.textContent = 'Рассылаю по открытым вкладкам ВК...';
+  const res = await chrome.runtime.sendMessage({ type: 'POST_TO_VK_TABS', text });
+  els.sendVkPostBtn.disabled = false;
+  if (res && res.summary) {
+    els.vkStatus.textContent = res.summary;
+  } else if (res && res.error) {
+    els.vkStatus.textContent = res.error;
+  }
+  refresh();
+});
 
 els.startBtn.addEventListener('click', async () => {
   await saveSettings();

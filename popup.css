@@ -131,6 +131,27 @@ button.full {
   font-size: 12px;
 }
 
+.section-title {
+  font-weight: 700;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+}
+
+.text-input {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
 .history-head {
   display: flex;
   justify-content: space-between;
