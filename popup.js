@@ -23,6 +23,7 @@ const els = {
   missingPets: document.getElementById('missingPets'),
   vkStatus: document.getElementById('vkStatus'),
   openVkBtn: document.getElementById('openVkBtn'),
+  buildDuplicatesBtn: document.getElementById('buildDuplicatesBtn'),
   vkPostText: document.getElementById('vkPostText'),
   sendVkPostBtn: document.getElementById('sendVkPostBtn'),
   historyList: document.getElementById('historyList'),
@@ -181,6 +182,64 @@ els.missingPets.addEventListener('change', saveSettings);
 
 els.openVkBtn.addEventListener('click', async () => {
   await chrome.runtime.sendMessage({ type: 'OPEN_VK_TOPIC' });
+});
+
+els.buildDuplicatesBtn.addEventListener('click', async () => {
+  els.buildDuplicatesBtn.disabled = true;
+  els.vkStatus.textContent = 'Собираю актуальные дубли со страницы /pets...';
+  let createdTabId = null;
+  try {
+    const listRes = await chrome.runtime.sendMessage({ type: 'LIST_DUPLICATES' });
+    if (!listRes || !listRes.ok) {
+      els.vkStatus.textContent = listRes?.error || 'Не удалось прочитать /pets';
+      return;
+    }
+    if (listRes.created) createdTabId = listRes.tabId;
+    const items = listRes.items || [];
+    if (!items.length) {
+      els.vkStatus.textContent = 'Дублей с кнопкой «Отдать» сейчас нет';
+      return;
+    }
+
+    const lines = ['Отдам дубли (прямые ссылки):'];
+    let collected = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      els.vkStatus.textContent = `Копирую ${i + 1}/${items.length}: ${it.name}...`;
+      const copyRes = await chrome.runtime.sendMessage({
+        type: 'CLICK_DUPLICATE_COPY',
+        tabId: listRes.tabId,
+        idx: it.idx
+      });
+      if (!copyRes || !copyRes.ok) continue;
+      let url = '';
+      try {
+        url = (await navigator.clipboard.readText()).trim();
+      } catch {}
+      if (/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(url)) {
+        lines.push(`• ${it.name}${it.qty ? ` (${it.qty})` : ''}: ${url}`);
+        collected += 1;
+      }
+    }
+
+    if (collected === 0) {
+      els.vkStatus.textContent = 'Не удалось прочитать ссылки из буфера обмена';
+      return;
+    }
+
+    const text = lines.join('\n');
+    els.vkPostText.value = text;
+    await chrome.storage.local.set({
+      vkPostText: text,
+      vkStatus: `Собрано свежих дублей: ${collected} — можно отправлять!`
+    });
+    refresh();
+  } finally {
+    if (createdTabId) {
+      chrome.runtime.sendMessage({ type: 'CLOSE_TAB', tabId: createdTabId }).catch(() => {});
+    }
+    els.buildDuplicatesBtn.disabled = false;
+  }
 });
 
 els.vkPostText.addEventListener('change', async () => {

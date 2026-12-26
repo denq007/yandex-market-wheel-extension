@@ -129,6 +129,82 @@
     });
   }
 
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function getDuplicateButtons() {
+    return [...document.querySelectorAll('button')].filter(
+      (b) => b.offsetParent !== null && (b.textContent || '').trim() === 'Отдать'
+    );
+  }
+
+  function extractCardInfo(btn, idx) {
+    let p = btn.parentElement;
+    for (let d = 0; d < 6 && p; d++) {
+      const t = (p.innerText || '').replace(/\s+/g, ' ').trim();
+      const pet = detectPetName(t);
+      if (pet) {
+        const qtyMatch = t.match(/X(\d+)/i);
+        return { idx, name: pet, qty: qtyMatch ? `×${qtyMatch[1]}` : '' };
+      }
+      p = p.parentElement;
+    }
+    return { idx, name: `Зверёк ${idx + 1}`, qty: '' };
+  }
+
+  async function closeShareModal() {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    await sleep(300);
+    const closeBtn = [...document.querySelectorAll('button')].find(
+      (b) => b.offsetParent !== null && /^Закрыть$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim())
+    );
+    if (closeBtn) {
+      closeBtn.click();
+      await sleep(300);
+    }
+  }
+
+  async function clickDuplicateCopy(idx) {
+    await closeShareModal();
+    const btns = getDuplicateButtons();
+    const btn = btns[idx];
+    if (!btn) return { ok: false, error: 'Кнопка «Отдать» не найдена' };
+
+    btn.scrollIntoView({ behavior: 'auto', block: 'center' });
+    await sleep(150);
+    btn.click();
+
+    let copyEl = null;
+    for (let i = 0; i < 8; i++) {
+      await sleep(250);
+      copyEl = [...document.querySelectorAll('button, a, div')].find((el) => {
+        if (el.offsetParent === null) return false;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        return /^Копировать ссылку$/i.test(txt) && el.children.length <= 2;
+      });
+      if (copyEl) break;
+    }
+
+    if (!copyEl) {
+      await closeShareModal();
+      return { ok: false, error: 'Не нашёл «Копировать ссылку»' };
+    }
+
+    copyEl.click();
+    await sleep(450);
+    await closeShareModal();
+    return { ok: true };
+  }
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'LIST_DUPLICATES') {
+      const list = getDuplicateButtons().map((b, idx) => extractCardInfo(b, idx));
+      sendResponse({ ok: true, items: list });
+    } else if (msg.type === 'CLICK_DUPLICATE_COPY') {
+      clickDuplicateCopy(msg.idx).then(sendResponse).catch((e) => sendResponse({ ok: false, error: e.message }));
+      return true;
+    }
+  });
+
   // Автоперезапись missingPets отключена, чтобы не затирать ручной список в popup.
   inspectPetLink();
 })();

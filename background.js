@@ -318,6 +318,25 @@ async function handlePetVerifyResult(msg, senderTabId) {
   return { shouldClaim: false };
 }
 
+async function findOrOpenPetsTab() {
+  const tabs = await chrome.tabs.query({ url: 'https://market.yandex.ru/pets*' });
+  if (tabs.length > 0) return { tab: tabs[0], created: false };
+  const tab = await chrome.tabs.create({ url: 'https://market.yandex.ru/pets', active: false });
+  await waitForTabComplete(tab.id, 20000);
+  return { tab, created: true };
+}
+
+async function sendToPetsTab(tabId, message) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return await chrome.tabs.sendMessage(tabId, message);
+    } catch {
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+  return { ok: false, error: 'Не удалось связаться со страницей /pets. Обнови вкладку.' };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.type === 'START_SPIN') {
@@ -340,6 +359,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } else if (msg.type === 'GET_CHEST_LINK') {
       const res = await sendToWheelTab({ type: 'GET_CHEST_LINK' }, true);
       sendResponse(res);
+    } else if (msg.type === 'LIST_DUPLICATES') {
+      const { tab, created } = await findOrOpenPetsTab();
+      const res = await sendToPetsTab(tab.id, { type: 'LIST_DUPLICATES' });
+      sendResponse({ ...res, tabId: tab.id, created });
+    } else if (msg.type === 'CLICK_DUPLICATE_COPY') {
+      const res = await sendToPetsTab(msg.tabId, { type: 'CLICK_DUPLICATE_COPY', idx: msg.idx });
+      sendResponse(res);
+    } else if (msg.type === 'CLOSE_TAB') {
+      if (msg.tabId) chrome.tabs.remove(msg.tabId).catch(() => {});
+      sendResponse({ ok: true });
     } else if (msg.type === 'ENQUEUE_PET_VERIFY') {
       verifyStoppedByCaptcha = false;
       const vkTabId = sender?.tab?.id || null;
