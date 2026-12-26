@@ -188,7 +188,16 @@
     return textMatch ? textMatch[0] : '';
   }
 
+  let lastInterceptedUrl = '';
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || event.data?.source !== 'YM_PETS_INTERCEPTOR') return;
+    if (event.data.type === 'PET_URL_CAPTURED' && event.data.url) {
+      lastInterceptedUrl = String(event.data.url);
+    }
+  });
+
   async function clickDuplicateCopy(idx) {
+    lastInterceptedUrl = '';
     await closeShareModal();
     const btns = await waitForDuplicateButtons(4000);
     const btn = btns[idx];
@@ -202,7 +211,7 @@
     let directUrl = '';
     for (let i = 0; i < 10; i++) {
       await sleep(250);
-      directUrl = findPetUrlInDom();
+      directUrl = lastInterceptedUrl || findPetUrlInDom();
       if (directUrl) break;
       copyEl = [...document.querySelectorAll('button, a, div, span')].find((el) => {
         if (el.offsetParent === null) return false;
@@ -223,8 +232,11 @@
     }
 
     copyEl.click();
-    await sleep(450);
-    directUrl = findPetUrlInDom();
+    for (let i = 0; i < 8; i++) {
+      await sleep(150);
+      if (lastInterceptedUrl) break;
+    }
+    directUrl = lastInterceptedUrl || findPetUrlInDom();
     await closeShareModal();
     return { ok: true, url: directUrl || '' };
   }

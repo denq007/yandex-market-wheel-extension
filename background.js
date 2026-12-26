@@ -364,6 +364,63 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } else if (msg.type === 'GET_CHEST_LINK') {
       const res = await sendToWheelTab({ type: 'GET_CHEST_LINK' }, true);
       sendResponse(res);
+    } else if (msg.type === 'BUILD_DUPLICATES') {
+      await chrome.storage.local.set({ vkStatus: 'Собираю актуальные дубли со страницы /pets...' });
+      let createdTabId = null;
+      try {
+        const { tab, created } = await findOrOpenPetsTab();
+        if (created) createdTabId = tab.id;
+        const listRes = await sendToPetsTab(tab.id, { type: 'LIST_DUPLICATES' });
+        if (!listRes || !listRes.ok) {
+          const err = listRes?.error || 'Не удалось прочитать /pets';
+          await chrome.storage.local.set({ vkStatus: err });
+          sendResponse({ ok: false, error: err });
+          return;
+        }
+        const items = listRes.items || [];
+        if (!items.length) {
+          const err = 'Дублей с кнопкой «Отдать» на /pets не найдено';
+          await chrome.storage.local.set({ vkStatus: err });
+          sendResponse({ ok: false, error: err });
+          return;
+        }
+
+        const lines = ['Отдам дубли (прямые ссылки):'];
+        let collected = 0;
+        let lastErr = '';
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          await chrome.storage.local.set({ vkStatus: `Копирую ${i + 1}/${items.length}: ${it.name}...` });
+          const copyRes = await sendToPetsTab(tab.id, { type: 'CLICK_DUPLICATE_COPY', idx: it.idx });
+          if (!copyRes || !copyRes.ok) {
+            lastErr = copyRes?.error || 'ошибка клика';
+            continue;
+          }
+          const url = String(copyRes.url || '').trim();
+          if (/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(url)) {
+            lines.push(`• ${it.name}${it.qty ? ` (${it.qty})` : ''}: ${url}`);
+            collected += 1;
+          }
+        }
+
+        if (collected === 0) {
+          const err = `Найдено кнопок: ${items.length}, но ссылки не перехвачены${lastErr ? ` (${lastErr})` : ' — обнови вкладку /pets (Cmd+R)'}`;
+          await chrome.storage.local.set({ vkStatus: err });
+          sendResponse({ ok: false, error: err });
+          return;
+        }
+
+        const text = lines.join('\n');
+        const summary = `Собрано свежих дублей: ${collected}/${items.length} — можно отправлять!`;
+        await chrome.storage.local.set({ vkPostText: text, vkStatus: summary });
+        sendResponse({ ok: true, text, collected, total: items.length, summary });
+      } catch (e) {
+        const err = `Ошибка сбора дублей: ${e.message}`;
+        await chrome.storage.local.set({ vkStatus: err });
+        sendResponse({ ok: false, error: err });
+      } finally {
+        if (createdTabId) chrome.tabs.remove(createdTabId).catch(() => {});
+      }
     } else if (msg.type === 'LIST_DUPLICATES') {
       const { tab, created } = await findOrOpenPetsTab();
       const res = await sendToPetsTab(tab.id, { type: 'LIST_DUPLICATES' });
