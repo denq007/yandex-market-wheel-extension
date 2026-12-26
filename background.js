@@ -18,10 +18,15 @@ const DEFAULT_SETTINGS = {
 };
 const DEFAULT_VK_PAGES = [
   'https://vk.ru/topic-189443731_71086804?offset=last',
+  'https://vk.ru/topic-189443731_71151304?offset=last',
   'https://vk.ru/4e_3a_qpujibm',
   'https://vk.ru/change_animals',
   'https://vk.ru/zverkiyandex',
-  'https://vk.ru/club244056039'
+  'https://vk.ru/club244056039',
+  'https://vk.ru/obmenzverkami',
+  'https://vk.ru/club244083132',
+  'https://vk.ru/obmen_zveri',
+  'https://vk.ru/club240279076'
 ];
 const VERIFY_GAP_MS = 2800;
 const verifyQueue = [];
