@@ -11,6 +11,8 @@ const els = {
   copyChestBtn: document.getElementById('copyChestBtn'),
   autoDaily: document.getElementById('autoDaily'),
   threshold: document.getElementById('threshold'),
+  scheduleEnabled: document.getElementById('scheduleEnabled'),
+  scheduleTime: document.getElementById('scheduleTime'),
   stopOnValuable: document.getElementById('spinWithoutStop'),
   autoNextLive: document.getElementById('autoNextLive'),
   debugMode: document.getElementById('debugMode'),
@@ -50,6 +52,10 @@ function render(state) {
   if (document.activeElement !== els.threshold) {
     els.threshold.value = settings.autoSpinThreshold ?? 1000;
   }
+  if (document.activeElement !== els.scheduleTime) {
+    els.scheduleTime.value = settings.scheduleTime ?? '23:00';
+  }
+  els.scheduleEnabled.checked = Boolean(settings.scheduleEnabled);
   els.autoDaily.checked = Boolean(settings.autoDaily);
   els.stopOnValuable.checked = settings.spinWithoutStop !== false;
   els.autoNextLive.checked = settings.autoNextLive !== false;
@@ -111,6 +117,8 @@ async function saveSettings() {
   const settings = {
     autoDaily: els.autoDaily.checked,
     autoSpinThreshold: Math.max(10, parseInt(els.threshold.value, 10) || 1000),
+    scheduleEnabled: els.scheduleEnabled.checked,
+    scheduleTime: els.scheduleTime.value || '23:00',
     spinWithoutStop: els.stopOnValuable.checked,
     autoNextLive: els.autoNextLive.checked,
     debug: els.debugMode.checked
@@ -125,6 +133,16 @@ async function refresh() {
 
 els.autoDaily.addEventListener('change', saveSettings);
 els.threshold.addEventListener('change', saveSettings);
+els.scheduleEnabled.addEventListener('change', async () => {
+  await saveSettings();
+  await chrome.runtime.sendMessage({ type: 'UPDATE_SCHEDULE' });
+  refresh();
+});
+els.scheduleTime.addEventListener('change', async () => {
+  await saveSettings();
+  await chrome.runtime.sendMessage({ type: 'UPDATE_SCHEDULE' });
+  refresh();
+});
 els.stopOnValuable.addEventListener('change', saveSettings);
 els.autoNextLive.addEventListener('change', saveSettings);
 els.debugMode.addEventListener('change', saveSettings);

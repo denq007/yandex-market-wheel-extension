@@ -1,9 +1,12 @@
 const WHEEL_URL = 'https://market.yandex.ru/kolesoprizov?track=menu&source=unknown';
 const ALARM_NAME = 'ym_wheel_daily_check';
+const SCHEDULE_ALARM_NAME = 'ym_wheel_scheduled_spin';
 
 const DEFAULT_SETTINGS = {
   autoDaily: true,
   autoSpinThreshold: 1000,
+  scheduleEnabled: false,
+  scheduleTime: '23:00',
   spinWithoutStop: true,
   autoNextLive: true,
   debug: false
@@ -103,11 +106,36 @@ async function runDailyFlowIfNeeded(force = false) {
   return res;
 }
 
+async function syncScheduledSpinAlarm() {
+  const data = await getStorage();
+  await chrome.alarms.clear(SCHEDULE_ALARM_NAME);
+  if (!data.settings.scheduleEnabled) return null;
+
+  const match = String(data.settings.scheduleTime || '23:00').match(/^(\d{1,2}):(\d{2})$/);
+  const hh = match ? Math.min(23, Math.max(0, parseInt(match[1], 10))) : 23;
+  const mm = match ? Math.min(59, Math.max(0, parseInt(match[2], 10))) : 0;
+
+  const now = new Date();
+  const next = new Date(now);
+  next.setHours(hh, mm, 0, 0);
+  if (next.getTime() <= now.getTime() + 1000) {
+    next.setDate(next.getDate() + 1);
+  }
+
+  chrome.alarms.create(SCHEDULE_ALARM_NAME, { when: next.getTime() });
+  const label = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  await chrome.storage.local.set({
+    statusText: `Запланирован старт на ${label} (${next.toLocaleDateString('ru-RU')})`
+  });
+  return { when: next.getTime(), label };
+}
+
 async function ensureAlarm() {
   const existing = await chrome.alarms.get(ALARM_NAME);
   if (!existing) {
     chrome.alarms.create(ALARM_NAME, { periodInMinutes: 30 });
   }
+  await syncScheduledSpinAlarm();
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -124,6 +152,12 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) {
     await runDailyFlowIfNeeded(false);
+  } else if (alarm.name === SCHEDULE_ALARM_NAME) {
+    const data = await getStorage();
+    if (!data.settings.scheduleEnabled) return;
+    notify('Колесо призов: старт по расписанию', `Запускаю прокрутку (${data.settings.scheduleTime || '23:00'})`);
+    await sendToWheelTab({ type: 'START_SPIN', settings: data.settings }, true);
+    await syncScheduledSpinAlarm();
   }
 });
 
@@ -140,6 +174,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } else if (msg.type === 'RUN_DAILY') {
       const res = await runDailyFlowIfNeeded(true);
       sendResponse(res);
+    } else if (msg.type === 'UPDATE_SCHEDULE') {
+      const info = await syncScheduledSpinAlarm();
+      sendResponse({ ok: true, info });
     } else if (msg.type === 'GET_CHEST_LINK') {
       const res = await sendToWheelTab({ type: 'GET_CHEST_LINK' }, true);
       sendResponse(res);
