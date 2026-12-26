@@ -400,6 +400,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           if (/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(url)) {
             lines.push(`• ${it.name}${it.qty ? ` (${it.qty})` : ''}: ${url}`);
             collected += 1;
+          } else {
+            lastErr = 'ссылка не перехвачена после клика';
           }
         }
 

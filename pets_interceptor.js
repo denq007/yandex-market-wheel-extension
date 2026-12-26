@@ -28,6 +28,32 @@
     };
   }
 
+  // Перехват navigator.clipboard.write (ClipboardItem)
+  if (navigator.clipboard && typeof navigator.clipboard.write === 'function') {
+    const origWrite = navigator.clipboard.write.bind(navigator.clipboard);
+    navigator.clipboard.write = function (items) {
+      try {
+        for (const item of items || []) {
+          if (item && typeof item.getType === 'function' && item.types?.includes('text/plain')) {
+            item.getType('text/plain').then((blob) => blob.text()).then(emitUrl).catch(() => {});
+          }
+        }
+      } catch (_) {}
+      return origWrite(items);
+    };
+  }
+
+  // Перехват DataTransfer.prototype.setData (работает для copy-event библиотек вроде copy-to-clipboard)
+  if (window.DataTransfer && typeof DataTransfer.prototype.setData === 'function') {
+    const origSetData = DataTransfer.prototype.setData;
+    DataTransfer.prototype.setData = function (format, data) {
+      try {
+        emitUrl(data);
+      } catch (_) {}
+      return origSetData.call(this, format, data);
+    };
+  }
+
   // Запасной перехват для старых способов копирования через execCommand('copy')
   const origExecCommand = document.execCommand;
   if (typeof origExecCommand === 'function') {
