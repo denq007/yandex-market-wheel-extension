@@ -399,16 +399,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       sendResponse({ ok: true });
     } else if (msg.type === 'OPEN_VK_TOPIC') {
+      let opened = 0;
+      let existed = 0;
+      const errors = [];
       for (const targetUrl of DEFAULT_VK_PAGES) {
-        const base = targetUrl.split('?')[0];
-        const existing = await chrome.tabs.query({ url: `${base}*` });
-        if (existing.length > 0) {
-          await chrome.tabs.update(existing[0].id, { active: false });
-        } else {
-          await chrome.tabs.create({ url: targetUrl, active: false });
+        try {
+          const base = targetUrl.split('?')[0];
+          const baseCom = base.replace('://vk.ru/', '://vk.com/');
+          const existing = await chrome.tabs.query({ url: [`${base}*`, `${baseCom}*`] });
+          if (existing.length > 0) {
+            existed += 1;
+          } else {
+            await chrome.tabs.create({ url: targetUrl, active: false });
+            opened += 1;
+            await new Promise((r) => setTimeout(r, 80));
+          }
+        } catch (e) {
+          errors.push(e.message || 'err');
         }
       }
-      sendResponse({ ok: true, count: DEFAULT_VK_PAGES.length });
+      const summary = `ВК: открыто новых ${opened}, уже было ${existed} (всего ${DEFAULT_VK_PAGES.length})${errors.length ? ` · ошибок: ${errors.length}` : ''}`;
+      await chrome.storage.local.set({ vkStatus: summary });
+      sendResponse({ ok: true, count: DEFAULT_VK_PAGES.length, opened, existed, errors, summary });
     } else if (msg.type === 'POST_TO_VK_TABS') {
       const text = String(msg.text || '').trim();
       if (!text) {

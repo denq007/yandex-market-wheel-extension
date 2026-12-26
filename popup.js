@@ -181,7 +181,19 @@ els.vkInterval.addEventListener('change', saveSettings);
 els.missingPets.addEventListener('change', saveSettings);
 
 els.openVkBtn.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'OPEN_VK_TOPIC' });
+  els.openVkBtn.disabled = true;
+  els.vkStatus.textContent = 'Открываю 10 групп ВК...';
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'OPEN_VK_TOPIC' });
+    if (res && res.summary) {
+      els.vkStatus.textContent = res.summary;
+    }
+  } catch (e) {
+    els.vkStatus.textContent = `Ошибка открытия ВК: ${e.message}`;
+  } finally {
+    els.openVkBtn.disabled = false;
+  }
+  refresh();
 });
 
 els.buildDuplicatesBtn.addEventListener('click', async () => {
@@ -197,12 +209,16 @@ els.buildDuplicatesBtn.addEventListener('click', async () => {
     if (listRes.created) createdTabId = listRes.tabId;
     const items = listRes.items || [];
     if (!items.length) {
-      els.vkStatus.textContent = 'Дублей с кнопкой «Отдать» сейчас нет';
+      els.vkStatus.textContent = 'Дублей с кнопкой «Отдать» на /pets не найдено';
       return;
     }
 
     const lines = ['Отдам дубли (прямые ссылки):'];
     let collected = 0;
+    let lastErr = '';
+    let prevClip = '';
+    try { prevClip = (await navigator.clipboard.readText()).trim(); } catch {}
+
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       els.vkStatus.textContent = `Копирую ${i + 1}/${items.length}: ${it.name}...`;
@@ -211,11 +227,28 @@ els.buildDuplicatesBtn.addEventListener('click', async () => {
         tabId: listRes.tabId,
         idx: it.idx
       });
-      if (!copyRes || !copyRes.ok) continue;
-      let url = '';
-      try {
-        url = (await navigator.clipboard.readText()).trim();
-      } catch {}
+      if (!copyRes || !copyRes.ok) {
+        lastErr = copyRes?.error || 'ошибка клика';
+        continue;
+      }
+
+      let url = (copyRes.url || '').trim();
+      if (!/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(url)) {
+        for (let r = 0; r < 3; r++) {
+          try {
+            const clip = (await navigator.clipboard.readText()).trim();
+            if (/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(clip) && clip !== prevClip) {
+              url = clip;
+              prevClip = clip;
+              break;
+            }
+          } catch (e) {
+            lastErr = `буфер: ${e.message}`;
+          }
+          await new Promise((res) => setTimeout(res, 200));
+        }
+      }
+
       if (/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(url)) {
         lines.push(`• ${it.name}${it.qty ? ` (${it.qty})` : ''}: ${url}`);
         collected += 1;
@@ -223,7 +256,9 @@ els.buildDuplicatesBtn.addEventListener('click', async () => {
     }
 
     if (collected === 0) {
-      els.vkStatus.textContent = 'Не удалось прочитать ссылки из буфера обмена';
+      const msg = `Найдено кнопок: ${items.length}, но ссылки не получены${lastErr ? ` (${lastErr})` : ' (возможно фоновая вкладка блокирует копирование — держи /pets активной или обнови вкладку)'}`;
+      els.vkStatus.textContent = msg;
+      await chrome.storage.local.set({ vkStatus: msg });
       return;
     }
 
@@ -231,9 +266,11 @@ els.buildDuplicatesBtn.addEventListener('click', async () => {
     els.vkPostText.value = text;
     await chrome.storage.local.set({
       vkPostText: text,
-      vkStatus: `Собрано свежих дублей: ${collected} — можно отправлять!`
+      vkStatus: `Собрано свежих дублей: ${collected}/${items.length} — можно отправлять!`
     });
     refresh();
+  } catch (e) {
+    els.vkStatus.textContent = `Ошибка сбора дублей: ${e.message}`;
   } finally {
     if (createdTabId) {
       chrome.runtime.sendMessage({ type: 'CLOSE_TAB', tabId: createdTabId }).catch(() => {});

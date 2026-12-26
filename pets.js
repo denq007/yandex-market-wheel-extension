@@ -163,25 +163,58 @@
     }
   }
 
+  async function waitForDuplicateButtons(timeoutMs = 8000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const btns = getDuplicateButtons();
+      if (btns.length > 0) return btns;
+      await sleep(300);
+    }
+    return getDuplicateButtons();
+  }
+
+  function findPetUrlInDom() {
+    for (const inp of document.querySelectorAll('input, textarea')) {
+      const v = String(inp.value || '');
+      const m = v.match(/https:\/\/market\.yandex\.ru\/pets\?[^\s"']*pet_code=[0-9a-f-]{36}[^\s"']*/i);
+      if (m) return m[0];
+    }
+    for (const a of document.querySelectorAll('a[href*="pet_code="]')) {
+      const h = String(a.href || '');
+      const m = h.match(/https:\/\/market\.yandex\.ru\/pets\?[^\s"']*pet_code=[0-9a-f-]{36}[^\s"']*/i);
+      if (m) return m[0];
+    }
+    const textMatch = (document.body?.innerText || '').match(/https:\/\/market\.yandex\.ru\/pets\?[^\s"']*pet_code=[0-9a-f-]{36}[^\s"']*/i);
+    return textMatch ? textMatch[0] : '';
+  }
+
   async function clickDuplicateCopy(idx) {
     await closeShareModal();
-    const btns = getDuplicateButtons();
+    const btns = await waitForDuplicateButtons(4000);
     const btn = btns[idx];
-    if (!btn) return { ok: false, error: 'Кнопка «Отдать» не найдена' };
+    if (!btn) return { ok: false, error: `Кнопка «Отдать» #${idx + 1} не найдена (всего ${btns.length})` };
 
     btn.scrollIntoView({ behavior: 'auto', block: 'center' });
     await sleep(150);
     btn.click();
 
     let copyEl = null;
-    for (let i = 0; i < 8; i++) {
+    let directUrl = '';
+    for (let i = 0; i < 10; i++) {
       await sleep(250);
-      copyEl = [...document.querySelectorAll('button, a, div')].find((el) => {
+      directUrl = findPetUrlInDom();
+      if (directUrl) break;
+      copyEl = [...document.querySelectorAll('button, a, div, span')].find((el) => {
         if (el.offsetParent === null) return false;
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-        return /^Копировать ссылку$/i.test(txt) && el.children.length <= 2;
+        return /^(с)?копировать ссылку$/i.test(txt) && el.children.length <= 2;
       });
       if (copyEl) break;
+    }
+
+    if (directUrl) {
+      await closeShareModal();
+      return { ok: true, url: directUrl };
     }
 
     if (!copyEl) {
@@ -191,14 +224,18 @@
 
     copyEl.click();
     await sleep(450);
+    directUrl = findPetUrlInDom();
     await closeShareModal();
-    return { ok: true };
+    return { ok: true, url: directUrl || '' };
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'LIST_DUPLICATES') {
-      const list = getDuplicateButtons().map((b, idx) => extractCardInfo(b, idx));
-      sendResponse({ ok: true, items: list });
+      waitForDuplicateButtons(8000).then((btns) => {
+        const list = btns.map((b, idx) => extractCardInfo(b, idx));
+        sendResponse({ ok: true, items: list });
+      });
+      return true;
     } else if (msg.type === 'CLICK_DUPLICATE_COPY') {
       clickDuplicateCopy(msg.idx).then(sendResponse).catch((e) => sendResponse({ ok: false, error: e.message }));
       return true;
