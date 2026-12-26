@@ -79,7 +79,7 @@ function render(state) {
   if (document.activeElement !== els.missingPets) {
     els.missingPets.value = settings.missingPets ?? '';
   }
-  if (document.activeElement !== els.vkPostText) {
+  if (document.activeElement !== els.vkPostText || !els.vkPostText.value.trim()) {
     els.vkPostText.value = vkPostText ?? '';
   }
   els.vkStatus.textContent = vkStatus || (settings.vkWatchEnabled ? 'ВК: включено — обнови открытые вкладки ВК (Cmd+R)' : 'ВК: выключено');

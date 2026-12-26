@@ -331,12 +331,25 @@ async function findOrOpenPetsTab() {
   return { tab, created: true };
 }
 
-async function sendToPetsTab(tabId, message) {
+async function sendToPetsTab(tabId, message, allowReload = false) {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await chrome.tabs.sendMessage(tabId, message);
     } catch {
-      await new Promise((r) => setTimeout(r, 900));
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+  if (allowReload) {
+    // Если вкладка /pets была открыта до обновления расширения — перезагружаем её сами,
+    // чтобы подтянулись свежие pets.js и pets_interceptor.js.
+    await chrome.tabs.reload(tabId);
+    await waitForTabComplete(tabId, 20000);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return await chrome.tabs.sendMessage(tabId, message);
+      } catch {
+        await new Promise((r) => setTimeout(r, 700));
+      }
     }
   }
   return { ok: false, error: 'Не удалось связаться со страницей /pets. Обнови вкладку.' };
@@ -370,7 +383,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const { tab, created } = await findOrOpenPetsTab();
         if (created) createdTabId = tab.id;
-        const listRes = await sendToPetsTab(tab.id, { type: 'LIST_DUPLICATES' });
+        const listRes = await sendToPetsTab(tab.id, { type: 'LIST_DUPLICATES' }, !created);
         if (!listRes || !listRes.ok) {
           const err = listRes?.error || 'Не удалось прочитать /pets';
           await chrome.storage.local.set({ vkStatus: err });
