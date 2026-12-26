@@ -213,11 +213,14 @@
       await sleep(250);
       directUrl = lastInterceptedUrl || findPetUrlInDom();
       if (directUrl) break;
-      copyEl = [...document.querySelectorAll('button, a, div, span')].find((el) => {
+      const isCopyMatch = (el) => {
         if (el.offsetParent === null) return false;
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-        return /^(с)?копировать ссылку$/i.test(txt) && el.children.length <= 2;
-      });
+        return /^(с)?копировать ссылку$/i.test(txt);
+      };
+      // Строго сначала ищем настоящий <button>, чтобы не кликать по обёртке <div class="cia-vs">
+      copyEl = [...document.querySelectorAll('button')].find(isCopyMatch)
+        || [...document.querySelectorAll('a, [role="button"], span')].find(isCopyMatch);
       if (copyEl) break;
     }
 
