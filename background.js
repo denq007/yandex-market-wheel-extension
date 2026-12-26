@@ -19,7 +19,6 @@ const DEFAULT_SETTINGS = {
 const DEFAULT_VK_PAGES = [
   'https://vk.ru/topic-189443731_71086804?offset=last',
   'https://vk.ru/4e_3a_qpujibm',
-  'https://vk.ru/wall-136481372_72646',
   'https://vk.ru/change_animals',
   'https://vk.ru/zverkiyandex',
   'https://vk.ru/club244056039'
@@ -388,7 +387,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let stoppedCaptcha = false;
       const details = [];
       for (const tab of tabs) {
-        if (!tab.url || !/\/(topic-|wall-136481372_72646|4e_3a_qpujibm|club244056039|zverkiyandex|obmenzverkami|club244083132|obmen_zveri|club240279076|change_animals)(\/|$|\?)/i.test(tab.url)) {
+        if (!tab.url || !/\/(topic-|4e_3a_qpujibm|club244056039|zverkiyandex|obmenzverkami|club244083132|obmen_zveri|club240279076|change_animals)(\/|$|\?)/i.test(tab.url)) {
           continue;
         }
         const slug = tab.url.replace(/^https:\/\/vk\.(ru|com)\//, '').split('?')[0];

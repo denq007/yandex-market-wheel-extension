@@ -1,7 +1,7 @@
 (() => {
   const MIN_INTERVAL_SEC = 30;
   const BAD_CONTEXT_RE = /(продам|продаж[аи]|обменяю|обмен на|в\s*лс|куплю|ищу|нужен|нужна)/i;
-  const ALLOWED_PATHS_RE = /^\/(topic-189443731_71086804|topic-|wall-136481372_72646|4e_3a_qpujibm|club244056039|zverkiyandex|obmenzverkami|club244083132|obmen_zveri|club240279076|change_animals)(\/|$)/i;
+  const ALLOWED_PATHS_RE = /^\/(topic-189443731_71086804|topic-|4e_3a_qpujibm|club244056039|zverkiyandex|obmenzverkami|club244083132|obmen_zveri|club240279076|change_animals)(\/|$)/i;
 
   // Словарь всех 17 зверьков с учётом падежей и частых опечаток
   const PET_DICT = [
