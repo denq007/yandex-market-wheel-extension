@@ -21,6 +21,10 @@ const els = {
   vkWatchEnabled: document.getElementById('vkWatchEnabled'),
   vkInterval: document.getElementById('vkInterval'),
   missingPets: document.getElementById('missingPets'),
+  rarePets: document.getElementById('rarePets'),
+  rareBox: document.getElementById('rareBox'),
+  rareList: document.getElementById('rareList'),
+  copyAllRareBtn: document.getElementById('copyAllRareBtn'),
   vkStatus: document.getElementById('vkStatus'),
   openVkBtn: document.getElementById('openVkBtn'),
   buildDuplicatesBtn: document.getElementById('buildDuplicatesBtn'),
@@ -42,7 +46,7 @@ function fmtTime(iso) {
 }
 
 function render(state) {
-  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, vkStatus, vkPostText, statusText, isRunning } = state;
+  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, vkStatus, vkPostText, rareDuplicates = [], statusText, isRunning } = state;
 
   els.balanceBadge.textContent = lastBalance !== null && lastBalance !== undefined ? `${lastBalance} 🪙` : '— 🪙';
   els.statusText.textContent = statusText || 'Ожидание';
@@ -78,6 +82,46 @@ function render(state) {
   }
   if (document.activeElement !== els.missingPets) {
     els.missingPets.value = settings.missingPets ?? '';
+  }
+  if (document.activeElement !== els.rarePets) {
+    els.rarePets.value = settings.rarePets ?? '';
+  }
+  els.rareList.innerHTML = '';
+  if (Array.isArray(rareDuplicates) && rareDuplicates.length > 0) {
+    els.rareBox.hidden = false;
+    for (const r of rareDuplicates) {
+      const row = document.createElement('div');
+      row.className = 'rare-item';
+      const label = document.createElement('span');
+      label.textContent = `⭐ ${r.name}${r.qty ? ` (${r.qty})` : ''}`;
+      const btn = document.createElement('button');
+      btn.className = 'copy-btn';
+      btn.textContent = 'Копировать';
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(`${r.name}: ${r.url}`);
+          btn.textContent = 'Скопировано!';
+          setTimeout(() => { btn.textContent = 'Копировать'; }, 1200);
+        } catch {
+          btn.textContent = 'Ошибка';
+        }
+      });
+      row.appendChild(label);
+      row.appendChild(btn);
+      els.rareList.appendChild(row);
+    }
+    els.copyAllRareBtn.onclick = async () => {
+      const allText = rareDuplicates.map((r) => `• ${r.name}${r.qty ? ` (${r.qty})` : ''}: ${r.url}`).join('\n');
+      try {
+        await navigator.clipboard.writeText(allText);
+        els.copyAllRareBtn.textContent = 'Скопировано!';
+        setTimeout(() => { els.copyAllRareBtn.textContent = 'Скопировать все редкие (для TG)'; }, 1200);
+      } catch {
+        els.copyAllRareBtn.textContent = 'Ошибка';
+      }
+    };
+  } else {
+    els.rareBox.hidden = true;
   }
   if (document.activeElement !== els.vkPostText || !els.vkPostText.value.trim()) {
     els.vkPostText.value = vkPostText ?? '';
@@ -149,7 +193,8 @@ async function saveSettings() {
     debug: els.debugMode.checked,
     vkWatchEnabled: els.vkWatchEnabled.checked,
     vkWatchIntervalSec: Math.max(30, parseInt(els.vkInterval.value, 10) || 45),
-    missingPets: els.missingPets.value.trim()
+    missingPets: els.missingPets.value.trim(),
+    rarePets: els.rarePets.value.trim()
   };
   await chrome.storage.local.set({ settings });
 }
@@ -179,6 +224,7 @@ els.debugMode.addEventListener('change', saveSettings);
 els.vkWatchEnabled.addEventListener('change', saveSettings);
 els.vkInterval.addEventListener('change', saveSettings);
 els.missingPets.addEventListener('change', saveSettings);
+els.rarePets.addEventListener('change', saveSettings);
 
 els.openVkBtn.addEventListener('click', async () => {
   els.openVkBtn.disabled = true;
@@ -201,8 +247,8 @@ els.buildDuplicatesBtn.addEventListener('click', async () => {
   els.vkStatus.textContent = 'Собираю актуальные дубли со страницы /pets...';
   try {
     const res = await chrome.runtime.sendMessage({ type: 'BUILD_DUPLICATES' });
-    if (res && res.ok && res.text) {
-      els.vkPostText.value = res.text;
+    if (res && res.ok) {
+      els.vkPostText.value = res.text || '';
       els.vkStatus.textContent = res.summary || 'Готово!';
     } else if (res && res.error) {
       els.vkStatus.textContent = res.error;
@@ -224,6 +270,18 @@ els.sendVkPostBtn.addEventListener('click', async () => {
   if (!text) {
     els.vkStatus.textContent = 'Сначала вставь текст сообщения';
     return;
+  }
+  const rareNames = els.rarePets.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const foundRare = rareNames.filter((name) => new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(text));
+  if (foundRare.length > 0) {
+    const ok = confirm(`⚠️ В тексте для ВК есть РЕДКИЕ зверьки: ${foundRare.join(', ')}.\n\nВсё равно отправить в ВК?`);
+    if (!ok) {
+      els.vkStatus.textContent = `Отправка отменена: найдены редкие (${foundRare.join(', ')})`;
+      return;
+    }
   }
   await chrome.storage.local.set({ vkPostText: text });
   els.sendVkPostBtn.disabled = true;

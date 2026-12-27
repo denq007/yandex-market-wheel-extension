@@ -13,7 +13,8 @@ const DEFAULT_SETTINGS = {
   autoNextLive: true,
   vkWatchEnabled: false,
   vkWatchIntervalSec: 45,
-  missingPets: 'Пиксель, Конспирун, Ириска, Пломбир, Дон Педро, Жерар, Дзэнни, Аристарх, Нудлс',
+  missingPets: 'Ириска, Пломбир, Дон Педро, Жерар, Дзэнни, Аристарх, Нудлс',
+  rarePets: 'Пиксель, Конспирун, Семечка, Ириска, Пломбир, Дон Педро, Жерар, Дзэнни, Аристарх, Нудлс',
   debug: false
 };
 const DEFAULT_VK_PAGES = [
@@ -52,6 +53,7 @@ async function getStorage() {
     liveStatus: null,
     vkStatus: null,
     vkPostText: '',
+    rareDuplicates: [],
     statusText: 'Ожидание',
     isRunning: false
   });
@@ -398,7 +400,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
 
+        const storageData = await getStorage();
+        const rareSet = new Set(
+          String(storageData.settings.rarePets || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        );
         const lines = ['Отдам дубли (прямые ссылки):'];
+        const rareDuplicates = [];
         let collected = 0;
         let lastErr = '';
         for (let i = 0; i < items.length; i++) {
@@ -411,7 +421,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           const url = String(copyRes.url || '').trim();
           if (/^https:\/\/market\.yandex\.ru\/pets\?.*pet_code=/i.test(url)) {
-            lines.push(`• ${it.name}${it.qty ? ` (${it.qty})` : ''}: ${url}`);
+            const isRare = rareSet.has(String(it.name || '').trim().toLowerCase());
+            if (isRare) {
+              rareDuplicates.push({ name: it.name, qty: it.qty || '', url });
+            } else {
+              lines.push(`• ${it.name}${it.qty ? ` (${it.qty})` : ''}: ${url}`);
+            }
             collected += 1;
           } else {
             lastErr = 'ссылка не перехвачена после клика';
@@ -420,15 +435,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         if (collected === 0) {
           const err = `Найдено кнопок: ${items.length}, но ссылки не перехвачены${lastErr ? ` (${lastErr})` : ' — обнови вкладку /pets (Cmd+R)'}`;
-          await chrome.storage.local.set({ vkStatus: err });
+          await chrome.storage.local.set({ vkStatus: err, rareDuplicates: [] });
           sendResponse({ ok: false, error: err });
           return;
         }
 
-        const text = lines.join('\n');
-        const summary = `Собрано свежих дублей: ${collected}/${items.length} — можно отправлять!`;
-        await chrome.storage.local.set({ vkPostText: text, vkStatus: summary });
-        sendResponse({ ok: true, text, collected, total: items.length, summary });
+        const normalCount = collected - rareDuplicates.length;
+        const text = normalCount > 0 ? lines.join('\n') : '';
+        let summary;
+        if (rareDuplicates.length > 0) {
+          const rareNames = rareDuplicates.map((r) => `${r.name}${r.qty ? ` (${r.qty})` : ''}`).join(', ');
+          summary = `⚠️ РЕДКИЕ убраны из ВК: ${rareNames} | Обычных: ${normalCount}`;
+          notify('⚠️ Редкие дубли!', `НЕ добавлены в ВК: ${rareNames}`);
+        } else {
+          summary = `Собрано свежих дублей: ${collected}/${items.length} — редких нет, можно отправлять!`;
+        }
+        await chrome.storage.local.set({ vkPostText: text, vkStatus: summary, rareDuplicates });
+        sendResponse({ ok: true, text, collected, normalCount, rareDuplicates, total: items.length, summary });
       } catch (e) {
         const err = `Ошибка сбора дублей: ${e.message}`;
         await chrome.storage.local.set({ vkStatus: err });

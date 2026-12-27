@@ -79,9 +79,18 @@
       <span class="meta">Кого ищем (через запятую):</span>
       <input type="text" id="missingPets" class="text-input" />
     </label>
+    <label class="col">
+      <span class="meta">Редкие (не отправлять в ВК):</span>
+      <input type="text" id="rarePets" class="text-input" />
+    </label>
     <div id="vkStatus" class="meta"></div>
     <button id="openVkBtn" class="secondary full" style="margin:6px 0 0;">Открыть 10 групп ВК</button>
     <button id="buildDuplicatesBtn" class="secondary full" style="margin:6px 0 0;">Собрать свежие ссылки на дубли (/pets)</button>
+    <div id="rareBox" class="rare-box" hidden>
+      <div class="rare-title">⚠️ Найдены РЕДКИЕ дубли — НЕ добавлены в ВК!</div>
+      <div id="rareList" class="rare-list"></div>
+      <button id="copyAllRareBtn" class="copy-btn" style="margin-top:4px;">Скопировать все редкие (для TG)</button>
+    </div>
     <label class="col" style="margin-top:6px;">
       <span class="meta">Локальная рассылка в открытые вкладки ВК:</span>
       <textarea id="vkPostText" class="text-input" rows="3" placeholder="Вставь текст поста/ссылок для отправки..."></textarea>

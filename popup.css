@@ -152,6 +152,35 @@ button.full {
   font-size: 11px;
 }
 
+.rare-box {
+  margin-top: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1.5px solid #d97706;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 11px;
+}
+
+.rare-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.rare-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rare-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
 .history-head {
   display: flex;
   justify-content: space-between;
