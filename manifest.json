@@ -26,6 +26,16 @@
         "https://market.yandex.ru/kolesoprizov*"
       ],
       "js": [
+        "wheel_interceptor.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://market.yandex.ru/kolesoprizov*"
+      ],
+      "js": [
         "content.js"
       ],
       "run_at": "document_idle"

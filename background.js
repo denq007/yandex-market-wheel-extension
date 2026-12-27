@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   scheduleEnabled: false,
   scheduleTime: '23:00',
   spinWithoutStop: true,
+  fastMode: false,
   autoNextLive: true,
   debug: false
 };
@@ -165,6 +166,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.type === 'START_SPIN') {
       const data = await getStorage();
+      if (data.settings.fastMode) {
+        await chrome.storage.local.set({ isRunning: true, fastSpinsDone: 0 });
+      }
       const res = await sendToWheelTab({ type: 'START_SPIN', settings: data.settings }, true);
       sendResponse(res);
     } else if (msg.type === 'STOP_SPIN') {

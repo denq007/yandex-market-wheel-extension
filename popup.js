@@ -14,6 +14,7 @@ const els = {
   scheduleEnabled: document.getElementById('scheduleEnabled'),
   scheduleTime: document.getElementById('scheduleTime'),
   stopOnValuable: document.getElementById('spinWithoutStop'),
+  fastMode: document.getElementById('fastMode'),
   autoNextLive: document.getElementById('autoNextLive'),
   debugMode: document.getElementById('debugMode'),
   historyList: document.getElementById('historyList'),
@@ -58,6 +59,7 @@ function render(state) {
   els.scheduleEnabled.checked = Boolean(settings.scheduleEnabled);
   els.autoDaily.checked = Boolean(settings.autoDaily);
   els.stopOnValuable.checked = settings.spinWithoutStop !== false;
+  els.fastMode.checked = Boolean(settings.fastMode);
   els.autoNextLive.checked = settings.autoNextLive !== false;
   els.debugMode.checked = Boolean(settings.debug);
 
@@ -120,6 +122,7 @@ async function saveSettings() {
     scheduleEnabled: els.scheduleEnabled.checked,
     scheduleTime: els.scheduleTime.value || '23:00',
     spinWithoutStop: els.stopOnValuable.checked,
+    fastMode: els.fastMode.checked,
     autoNextLive: els.autoNextLive.checked,
     debug: els.debugMode.checked
   };
@@ -144,6 +147,7 @@ els.scheduleTime.addEventListener('change', async () => {
   refresh();
 });
 els.stopOnValuable.addEventListener('change', saveSettings);
+els.fastMode.addEventListener('change', saveSettings);
 els.autoNextLive.addEventListener('change', saveSettings);
 els.debugMode.addEventListener('change', saveSettings);
 
