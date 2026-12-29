@@ -129,7 +129,7 @@
   async function loadSettings() {
     try {
       const data = await chrome.storage.local.get({ settings: {}, liveMaxReachedDate: null });
-      enabled = data.settings?.autoNextLive !== false;
+      enabled = true;
       debugMode = Boolean(data.settings?.debug);
       maxNotifiedDate = data.liveMaxReachedDate || null;
     } catch {}
@@ -137,7 +137,7 @@
 
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.settings?.newValue) {
-      enabled = changes.settings.newValue.autoNextLive !== false;
+      enabled = true;
       debugMode = Boolean(changes.settings.newValue.debug);
       log('Настройки обновлены:', { enabled, debugMode });
     }

@@ -17,7 +17,6 @@ const els = {
   stopOnValuable: document.getElementById('spinWithoutStop'),
   fastMode: document.getElementById('fastMode'),
   stopOnChest: document.getElementById('stopOnChest'),
-  autoNextLive: document.getElementById('autoNextLive'),
   autoFeedAfterLive: document.getElementById('autoFeedAfterLive'),
   debugMode: document.getElementById('debugMode'),
   vkWatchEnabled: document.getElementById('vkWatchEnabled'),
@@ -76,7 +75,6 @@ function render(state) {
   els.stopOnValuable.checked = settings.spinWithoutStop !== false;
   els.fastMode.checked = Boolean(settings.fastMode);
   els.stopOnChest.checked = settings.stopOnChest !== false;
-  els.autoNextLive.checked = settings.autoNextLive !== false;
   els.autoFeedAfterLive.checked = settings.autoFeedAfterLive !== false;
   els.debugMode.checked = Boolean(settings.debug);
   els.vkWatchEnabled.checked = Boolean(settings.vkWatchEnabled);
@@ -192,7 +190,6 @@ async function saveSettings() {
     spinWithoutStop: els.stopOnValuable.checked,
     fastMode: els.fastMode.checked,
     stopOnChest: els.stopOnChest.checked,
-    autoNextLive: els.autoNextLive.checked,
     autoFeedAfterLive: els.autoFeedAfterLive.checked,
     debug: els.debugMode.checked,
     vkWatchEnabled: els.vkWatchEnabled.checked,
@@ -223,7 +220,6 @@ els.scheduleTime.addEventListener('change', async () => {
 els.stopOnValuable.addEventListener('change', saveSettings);
 els.fastMode.addEventListener('change', saveSettings);
 els.stopOnChest.addEventListener('change', saveSettings);
-els.autoNextLive.addEventListener('change', saveSettings);
 els.autoFeedAfterLive.addEventListener('change', saveSettings);
 els.debugMode.addEventListener('change', saveSettings);
 els.vkWatchEnabled.addEventListener('change', saveSettings);
