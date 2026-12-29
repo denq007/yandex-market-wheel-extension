@@ -1,6 +1,7 @@
 (() => {
   const TARGET_POSTS = 10;
-  const VIEW_DURATION_MS = 2500;
+  const MIN_VIEW_MS = 3500;
+  const MAX_POST_WAIT_MS = 65000;
   const MUTE_POLL_MS = 600;
 
   let isRunningFeed = false;
@@ -86,6 +87,75 @@
     chrome.runtime.sendMessage({ type: 'NOTIFY', title, message }).catch(() => {});
   }
 
+  function getVisibleProgressBars() {
+    const vh = window.innerHeight;
+    const bars = [];
+    for (const el of document.querySelectorAll('div[style*="scaleX"], span[style*="scaleX"]')) {
+      const r = el.getBoundingClientRect();
+      if (r.top < 80 || r.bottom > vh || r.height < 2 || r.height > 10) continue;
+      const m = (el.getAttribute('style') || '').match(/scaleX\(\s*([0-9.]+)\s*\)/i);
+      if (!m) continue;
+      bars.push(parseFloat(m[1]));
+    }
+    return bars;
+  }
+
+  async function waitForCurrentPostFinish(postIdx) {
+    const start = Date.now();
+    let maxSeen = 0;
+    let sawBars = false;
+    let lastBarCount = 0;
+
+    while (Date.now() - start < MAX_POST_WAIT_MS) {
+      if (isCaptchaPresent()) return 'captcha';
+      forceMuteAll();
+
+      const bars = getVisibleProgressBars();
+      const elapsed = Date.now() - start;
+
+      if (bars.length > 0) {
+        sawBars = true;
+        lastBarCount = bars.length;
+        const avg = bars.reduce((a, b) => a + b, 0) / bars.length;
+        const allFull = bars.every((v) => v >= 0.97);
+        const lastVal = bars[bars.length - 1];
+
+        if (elapsed >= MIN_VIEW_MS) {
+          // 1) Все полоски (1, 2 или 3) дошли до конца
+          if (allFull) {
+            log(`Пост ${postIdx}: все полоски дошли до конца (${bars.length})`);
+            await sleep(400);
+            return 'done';
+          }
+          // 2) Одиночное/финальное видео дошло >= 0.98
+          if (bars.length === 1 && lastVal >= 0.98) {
+            log(`Пост ${postIdx}: полоска дошла до ${lastVal.toFixed(2)}`);
+            await sleep(400);
+            return 'done';
+          }
+          // 3) Пост зациклился (средний прогресс был >= 0.80 и резко сбросился <= 0.15)
+          if (maxSeen >= 0.80 && avg <= 0.15) {
+            log(`Пост ${postIdx}: видео закончилось и пошло по кругу`);
+            return 'looped';
+          }
+        }
+        if (avg > maxSeen) maxSeen = avg;
+      } else if (!sawBars && elapsed >= 12000) {
+        // Пост без видео/полосок (статичное фото)
+        log(`Пост ${postIdx}: без полосок прогресса — перехожу дальше`);
+        return 'no_bars';
+      }
+
+      await saveFeedStatus(
+        `Обзоры: ${postIdx}/${TARGET_POSTS} · ${sawBars ? `жду досмотра (${Math.round(maxSeen * 100)}%, полосок: ${lastBarCount})` : 'загрузка...'} · звук выкл.`
+      );
+      await sleep(500);
+    }
+
+    log(`Пост ${postIdx}: таймаут ${MAX_POST_WAIT_MS / 1000}с — перехожу дальше`);
+    return 'timeout';
+  }
+
   async function runFeedWatch() {
     if (isRunningFeed) return;
     isRunningFeed = true;
@@ -94,33 +164,25 @@
     await saveFeedStatus(`Обзоры: начинаю (0/${TARGET_POSTS}, звук выкл.)`, { feedRunRequested: false });
 
     for (let i = 1; i <= TARGET_POSTS; i++) {
-      if (isCaptchaPresent()) {
+      forceMuteAll();
+      const reason = await waitForCurrentPostFinish(i);
+      if (reason === 'captcha') {
         await saveFeedStatus(`Обзоры: капча на ${i}/${TARGET_POSTS} — стоп`);
         sendNotify('Обзоры (/feed): капча', 'Обнаружена капча — просмотр остановлен.');
         isRunningFeed = false;
         return;
       }
 
-      forceMuteAll();
-      await saveFeedStatus(`Обзоры: смотрю ${i}/${TARGET_POSTS} (звук выкл.)`);
-
-      // Пока смотрим пост, несколько раз проверяем mute (звук может включиться сам при смене полоски!)
-      const start = Date.now();
-      while (Date.now() - start < VIEW_DURATION_MS) {
-        forceMuteAll();
-        await sleep(800);
-      }
-
       if (i < TARGET_POSTS) {
         const scroller = findFeedScroller();
         const step = computeScrollStep(scroller);
-        log(`Листаю к обзору ${i + 1}/${TARGET_POSTS} (step=${step}px)`);
+        log(`Листаю к обзору ${i + 1}/${TARGET_POSTS} (step=${step}px, причина=${reason})`);
         if (scroller === document.scrollingElement || scroller === document.documentElement) {
           window.scrollBy({ top: step, behavior: 'auto' });
         } else {
           scroller.scrollTop += step;
         }
-        await sleep(600);
+        await sleep(700);
         forceMuteAll();
       }
     }
