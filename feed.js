@@ -1,7 +1,7 @@
 (() => {
   const TARGET_POSTS = 10;
-  const VIEW_DURATION_MS = 6500;
-  const MUTE_POLL_MS = 800;
+  const VIEW_DURATION_MS = 2500;
+  const MUTE_POLL_MS = 600;
 
   let isRunningFeed = false;
   let enabledMute = true;
@@ -116,11 +116,11 @@
         const step = computeScrollStep(scroller);
         log(`Листаю к обзору ${i + 1}/${TARGET_POSTS} (step=${step}px)`);
         if (scroller === document.scrollingElement || scroller === document.documentElement) {
-          window.scrollBy({ top: step, behavior: 'smooth' });
+          window.scrollBy({ top: step, behavior: 'auto' });
         } else {
-          scroller.scrollBy({ top: step, behavior: 'smooth' });
+          scroller.scrollTop += step;
         }
-        await sleep(1000);
+        await sleep(600);
         forceMuteAll();
       }
     }
