@@ -13,6 +13,8 @@
   let lastSwitchAt = 0;
   let lastStreamId = null;
   let maxNotifiedDate = null;
+  let lastSavedCoins = null;
+  let timerId = null;
 
   const log = (...args) => {
     if (debugMode) console.log('[YM-Live]', ...args);
@@ -158,23 +160,28 @@
     const liveCoins = getLiveCoinsCount();
     const today = todayKey();
 
-    // Если уже набран суточный максимум 250 монет — НЕ обновляем и НЕ переключаем эфир!
+    // Если уже набран суточный максимум 250 монет — НЕ обновляем, НЕ пишем в storage и полностью останавливаем таймер!
     if (isMaxCoinsReached(liveCoins)) {
       const label = liveCoins !== null ? liveCoins : DAILY_LIVE_MAX;
-      await saveLiveStatus(`Максимум за эфир на сегодня (${label} 🪙) — не обновляю`, {
-        lastLiveCoins: label,
-        liveMaxReachedDate: today
-      });
       if (maxNotifiedDate !== today) {
         maxNotifiedDate = today;
+        await saveLiveStatus(`Максимум за эфир на сегодня (${label} 🪙) — не обновляю`, {
+          lastLiveCoins: label,
+          liveMaxReachedDate: today
+        });
         sendNotify('Эфир: максимум на сегодня', `Собрано ${label} монет за просмотр. Автопереключение остановлено до завтра.`);
         chrome.runtime.sendMessage({ type: 'OPEN_FEED_IF_NEEDED' }).catch(() => {});
       }
-      log('Достигнут суточный максимум за эфир:', label);
+      if (timerId) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+      log('Достигнут суточный максимум за эфир — таймер остановлен:', label);
       return;
     }
 
-    if (liveCoins !== null) {
+    if (liveCoins !== null && liveCoins !== lastSavedCoins) {
+      lastSavedCoins = liveCoins;
       await saveLiveStatus(`Эфир идёт · монеток: ${liveCoins}/${DAILY_LIVE_MAX}`, { lastLiveCoins: liveCoins });
     }
 
@@ -215,6 +222,10 @@
     await loadSettings();
     lastStreamId = getStreamId();
     log('Запущен мониторинг эфира:', lastStreamId, { enabled });
-    setInterval(tick, CHECK_INTERVAL_MS);
+    if (maxNotifiedDate === todayKey()) {
+      log('Сегодня уже набран максимум 250 монет — мониторинг не запускаю');
+      return;
+    }
+    timerId = setInterval(tick, CHECK_INTERVAL_MS);
   })();
 })();
