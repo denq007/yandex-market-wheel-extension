@@ -17,6 +17,7 @@ const els = {
   fastMode: document.getElementById('fastMode'),
   stopOnChest: document.getElementById('stopOnChest'),
   autoNextLive: document.getElementById('autoNextLive'),
+  autoFeedAfterLive: document.getElementById('autoFeedAfterLive'),
   debugMode: document.getElementById('debugMode'),
   vkWatchEnabled: document.getElementById('vkWatchEnabled'),
   vkInterval: document.getElementById('vkInterval'),
@@ -46,11 +47,11 @@ function fmtTime(iso) {
 }
 
 function render(state) {
-  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, vkStatus, vkPostText, rareDuplicates = [], statusText, isRunning } = state;
+  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, feedStatus, vkStatus, vkPostText, rareDuplicates = [], statusText, isRunning } = state;
 
   els.balanceBadge.textContent = lastBalance !== null && lastBalance !== undefined ? `${lastBalance} 🪙` : '— 🪙';
   els.statusText.textContent = statusText || 'Ожидание';
-  els.metaText.textContent = `Последний запуск: ${fmtTime(lastRunAt)} · Ежедневные: ${lastDailyClaimDate || '—'}${liveStatus ? ` · ${liveStatus}` : ''}`;
+  els.metaText.textContent = `Последний запуск: ${fmtTime(lastRunAt)} · Ежедневные: ${lastDailyClaimDate || '—'}${liveStatus ? ` · ${liveStatus}` : ''}${feedStatus ? ` · ${feedStatus}` : ''}`;
 
   if (lastChestLink) {
     els.chestBox.hidden = false;
@@ -75,6 +76,7 @@ function render(state) {
   els.fastMode.checked = Boolean(settings.fastMode);
   els.stopOnChest.checked = settings.stopOnChest !== false;
   els.autoNextLive.checked = settings.autoNextLive !== false;
+  els.autoFeedAfterLive.checked = settings.autoFeedAfterLive !== false;
   els.debugMode.checked = Boolean(settings.debug);
   els.vkWatchEnabled.checked = Boolean(settings.vkWatchEnabled);
   if (document.activeElement !== els.vkInterval) {
@@ -190,6 +192,7 @@ async function saveSettings() {
     fastMode: els.fastMode.checked,
     stopOnChest: els.stopOnChest.checked,
     autoNextLive: els.autoNextLive.checked,
+    autoFeedAfterLive: els.autoFeedAfterLive.checked,
     debug: els.debugMode.checked,
     vkWatchEnabled: els.vkWatchEnabled.checked,
     vkWatchIntervalSec: Math.max(30, parseInt(els.vkInterval.value, 10) || 45),
@@ -220,6 +223,7 @@ els.stopOnValuable.addEventListener('change', saveSettings);
 els.fastMode.addEventListener('change', saveSettings);
 els.stopOnChest.addEventListener('change', saveSettings);
 els.autoNextLive.addEventListener('change', saveSettings);
+els.autoFeedAfterLive.addEventListener('change', saveSettings);
 els.debugMode.addEventListener('change', saveSettings);
 els.vkWatchEnabled.addEventListener('change', saveSettings);
 els.vkInterval.addEventListener('change', saveSettings);

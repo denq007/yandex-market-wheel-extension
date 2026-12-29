@@ -56,6 +56,15 @@
     },
     {
       "matches": [
+        "https://market.yandex.ru/feed*"
+      ],
+      "js": [
+        "feed.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://market.yandex.ru/pets*"
       ],
       "js": [

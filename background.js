@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   fastMode: false,
   stopOnChest: true,
   autoNextLive: true,
+  autoFeedAfterLive: true,
   vkWatchEnabled: false,
   vkWatchIntervalSec: 45,
   missingPets: 'Ириска, Пломбир, Дон Педро, Жерар, Дзэнни, Аристарх, Нудлс',
@@ -51,6 +52,8 @@ async function getStorage() {
     lastRunAt: null,
     lastChestLink: null,
     liveStatus: null,
+    feedStatus: null,
+    lastFeedDate: null,
     vkStatus: null,
     vkPostText: '',
     rareDuplicates: [],
@@ -491,6 +494,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.tabs.create({ url: msg.url, active: true });
         const from = msg.source ? ` из vk.ru${msg.source}` : '';
         notify(`Найден ${msg.name || 'зверёк'}!`, `Открываю ссылку${from}...`);
+      }
+      sendResponse({ ok: true });
+    } else if (msg.type === 'OPEN_FEED_IF_NEEDED') {
+      const data = await getStorage();
+      const today = todayKey();
+      if (data.settings.autoFeedAfterLive === false || data.lastFeedDate === today) {
+        sendResponse({ ok: false, skipped: true });
+        return;
+      }
+      await chrome.storage.local.set({ feedRunRequested: true, feedStatus: 'Обзоры: открываю /feed...' });
+      const tabs = await chrome.tabs.query({ url: 'https://market.yandex.ru/feed*' });
+      if (tabs.length > 0) {
+        await chrome.tabs.update(tabs[0].id, { active: false });
+        chrome.tabs.sendMessage(tabs[0].id, { type: 'START_FEED_WATCH' }).catch(() => {});
+      } else {
+        await chrome.tabs.create({ url: 'https://market.yandex.ru/feed', active: false });
       }
       sendResponse({ ok: true });
     } else if (msg.type === 'OPEN_VK_TOPIC') {

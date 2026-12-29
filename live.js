@@ -168,6 +168,7 @@
       if (maxNotifiedDate !== today) {
         maxNotifiedDate = today;
         sendNotify('Эфир: максимум на сегодня', `Собрано ${label} монет за просмотр. Автопереключение остановлено до завтра.`);
+        chrome.runtime.sendMessage({ type: 'OPEN_FEED_IF_NEEDED' }).catch(() => {});
       }
       log('Достигнут суточный максимум за эфир:', label);
       return;
