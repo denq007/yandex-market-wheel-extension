@@ -513,6 +513,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.tabs.update(feedTab.id, { muted: true }).catch(() => {});
       }
       sendResponse({ ok: true });
+    } else if (msg.type === 'START_FEED_NOW') {
+      await chrome.storage.local.set({
+        feedRunRequested: true,
+        lastFeedDate: null,
+        feedStatus: 'Обзоры: запускаю просмотр 10 постов...'
+      });
+      const tabs = await chrome.tabs.query({ url: 'https://market.yandex.ru/feed*' });
+      if (tabs.length > 0) {
+        await chrome.tabs.update(tabs[0].id, { active: true, muted: true });
+        try {
+          await chrome.tabs.sendMessage(tabs[0].id, { type: 'START_FEED_WATCH' });
+        } catch {
+          await chrome.tabs.reload(tabs[0].id);
+        }
+      } else {
+        const feedTab = await chrome.tabs.create({ url: 'https://market.yandex.ru/feed', active: true });
+        await chrome.tabs.update(feedTab.id, { muted: true }).catch(() => {});
+      }
+      sendResponse({ ok: true });
     } else if (msg.type === 'OPEN_VK_TOPIC') {
       let opened = 0;
       let existed = 0;

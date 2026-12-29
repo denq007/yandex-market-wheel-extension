@@ -6,6 +6,7 @@ const els = {
   stopBtn: document.getElementById('stopBtn'),
   dailyBtn: document.getElementById('dailyBtn'),
   chestBtn: document.getElementById('chestBtn'),
+  feedBtn: document.getElementById('feedBtn'),
   chestBox: document.getElementById('chestBox'),
   chestLinkText: document.getElementById('chestLinkText'),
   copyChestBtn: document.getElementById('copyChestBtn'),
@@ -322,6 +323,16 @@ els.dailyBtn.addEventListener('click', async () => {
     els.statusText.textContent = res.error;
   }
   refresh();
+});
+
+els.feedBtn.addEventListener('click', async () => {
+  els.feedBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: 'START_FEED_NOW' });
+    refresh();
+  } finally {
+    els.feedBtn.disabled = false;
+  }
 });
 
 els.chestBtn.addEventListener('click', async () => {
