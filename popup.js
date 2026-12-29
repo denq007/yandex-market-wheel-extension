@@ -6,6 +6,7 @@ const els = {
   stopBtn: document.getElementById('stopBtn'),
   dailyBtn: document.getElementById('dailyBtn'),
   chestBtn: document.getElementById('chestBtn'),
+  feedBtn: document.getElementById('feedBtn'),
   chestBox: document.getElementById('chestBox'),
   chestLinkText: document.getElementById('chestLinkText'),
   copyChestBtn: document.getElementById('copyChestBtn'),
@@ -15,7 +16,7 @@ const els = {
   scheduleTime: document.getElementById('scheduleTime'),
   stopOnValuable: document.getElementById('spinWithoutStop'),
   fastMode: document.getElementById('fastMode'),
-  autoNextLive: document.getElementById('autoNextLive'),
+  autoFeedAfterLive: document.getElementById('autoFeedAfterLive'),
   debugMode: document.getElementById('debugMode'),
   historyList: document.getElementById('historyList'),
   clearHistoryBtn: document.getElementById('clearHistoryBtn')
@@ -33,11 +34,11 @@ function fmtTime(iso) {
 }
 
 function render(state) {
-  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, statusText, isRunning } = state;
+  const { settings, history = [], lastBalance, lastRunAt, lastDailyClaimDate, lastChestLink, liveStatus, feedStatus, statusText, isRunning } = state;
 
   els.balanceBadge.textContent = lastBalance !== null && lastBalance !== undefined ? `${lastBalance} 🪙` : '— 🪙';
   els.statusText.textContent = statusText || 'Ожидание';
-  els.metaText.textContent = `Последний запуск: ${fmtTime(lastRunAt)} · Ежедневные: ${lastDailyClaimDate || '—'}${liveStatus ? ` · ${liveStatus}` : ''}`;
+  els.metaText.textContent = `Последний запуск: ${fmtTime(lastRunAt)} · Ежедневные: ${lastDailyClaimDate || '—'}${liveStatus ? ` · ${liveStatus}` : ''}${feedStatus ? ` · ${feedStatus}` : ''}`;
 
   if (lastChestLink) {
     els.chestBox.hidden = false;
@@ -60,7 +61,7 @@ function render(state) {
   els.autoDaily.checked = Boolean(settings.autoDaily);
   els.stopOnValuable.checked = settings.spinWithoutStop !== false;
   els.fastMode.checked = Boolean(settings.fastMode);
-  els.autoNextLive.checked = settings.autoNextLive !== false;
+  els.autoFeedAfterLive.checked = settings.autoFeedAfterLive !== false;
   els.debugMode.checked = Boolean(settings.debug);
 
   els.historyList.innerHTML = '';
@@ -123,7 +124,7 @@ async function saveSettings() {
     scheduleTime: els.scheduleTime.value || '23:00',
     spinWithoutStop: els.stopOnValuable.checked,
     fastMode: els.fastMode.checked,
-    autoNextLive: els.autoNextLive.checked,
+    autoFeedAfterLive: els.autoFeedAfterLive.checked,
     debug: els.debugMode.checked
   };
   await chrome.storage.local.set({ settings });
@@ -148,7 +149,7 @@ els.scheduleTime.addEventListener('change', async () => {
 });
 els.stopOnValuable.addEventListener('change', saveSettings);
 els.fastMode.addEventListener('change', saveSettings);
-els.autoNextLive.addEventListener('change', saveSettings);
+els.autoFeedAfterLive.addEventListener('change', saveSettings);
 els.debugMode.addEventListener('change', saveSettings);
 
 els.startBtn.addEventListener('click', async () => {
@@ -173,6 +174,16 @@ els.dailyBtn.addEventListener('click', async () => {
     els.statusText.textContent = res.error;
   }
   refresh();
+});
+
+els.feedBtn.addEventListener('click', async () => {
+  els.feedBtn.disabled = true;
+  try {
+    await chrome.runtime.sendMessage({ type: 'START_FEED_NOW' });
+    refresh();
+  } finally {
+    els.feedBtn.disabled = false;
+  }
 });
 
 els.chestBtn.addEventListener('click', async () => {

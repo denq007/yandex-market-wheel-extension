@@ -9,7 +9,7 @@ const DEFAULT_SETTINGS = {
   scheduleTime: '23:00',
   spinWithoutStop: true,
   fastMode: false,
-  autoNextLive: true,
+  autoFeedAfterLive: true,
   debug: false
 };
 
@@ -30,6 +30,8 @@ async function getStorage() {
     lastRunAt: null,
     lastChestLink: null,
     liveStatus: null,
+    feedStatus: null,
+    lastFeedDate: null,
     statusText: 'Ожидание',
     isRunning: false
   });
@@ -184,6 +186,47 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } else if (msg.type === 'GET_CHEST_LINK') {
       const res = await sendToWheelTab({ type: 'GET_CHEST_LINK' }, true);
       sendResponse(res);
+    } else if (msg.type === 'MUTE_CURRENT_TAB') {
+      if (sender?.tab?.id) {
+        await chrome.tabs.update(sender.tab.id, { muted: true }).catch(() => {});
+      }
+      sendResponse({ ok: true });
+    } else if (msg.type === 'OPEN_FEED_IF_NEEDED') {
+      const data = await getStorage();
+      const today = todayKey();
+      if (data.settings.autoFeedAfterLive === false || data.lastFeedDate === today) {
+        sendResponse({ ok: false, skipped: true });
+        return;
+      }
+      await chrome.storage.local.set({ feedRunRequested: true, feedStatus: 'Обзоры: открываю /feed...' });
+      const tabs = await chrome.tabs.query({ url: 'https://market.yandex.ru/feed*' });
+      if (tabs.length > 0) {
+        await chrome.tabs.update(tabs[0].id, { active: false, muted: true });
+        chrome.tabs.sendMessage(tabs[0].id, { type: 'START_FEED_WATCH' }).catch(() => {});
+      } else {
+        const feedTab = await chrome.tabs.create({ url: 'https://market.yandex.ru/feed', active: false });
+        await chrome.tabs.update(feedTab.id, { muted: true }).catch(() => {});
+      }
+      sendResponse({ ok: true });
+    } else if (msg.type === 'START_FEED_NOW') {
+      await chrome.storage.local.set({
+        feedRunRequested: true,
+        lastFeedDate: null,
+        feedStatus: 'Обзоры: запускаю просмотр 10 постов...'
+      });
+      const tabs = await chrome.tabs.query({ url: 'https://market.yandex.ru/feed*' });
+      if (tabs.length > 0) {
+        await chrome.tabs.update(tabs[0].id, { active: true, muted: true });
+        try {
+          await chrome.tabs.sendMessage(tabs[0].id, { type: 'START_FEED_WATCH' });
+        } catch {
+          await chrome.tabs.reload(tabs[0].id);
+        }
+      } else {
+        const feedTab = await chrome.tabs.create({ url: 'https://market.yandex.ru/feed', active: true });
+        await chrome.tabs.update(feedTab.id, { muted: true }).catch(() => {});
+      }
+      sendResponse({ ok: true });
     } else if (msg.type === 'NOTIFY') {
       notify(msg.title || 'Колесо призов', msg.message || '');
       sendResponse({ ok: true });
