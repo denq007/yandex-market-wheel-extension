@@ -65,18 +65,6 @@
     return document.scrollingElement || document.documentElement;
   }
 
-  function computeScrollStep(scroller) {
-    // По реальному DOM /feed кнопки звука идут с шагом ~649px (clientHeight ~625px)
-    const muteBtns = [...document.querySelectorAll('button[aria-label="Выключить звук"], button[aria-label="Включить звук"]')]
-      .map((b) => b.getBoundingClientRect().top)
-      .sort((a, b) => a - b);
-    if (muteBtns.length >= 2) {
-      const diff = Math.round(muteBtns[1] - muteBtns[0]);
-      if (diff >= 350 && diff <= 1200) return diff;
-    }
-    return Math.max(450, Math.round((scroller.clientHeight || window.innerHeight) + 24));
-  }
-
   async function saveFeedStatus(statusText, extra = {}) {
     try {
       await chrome.storage.local.set({ feedStatus: statusText, ...extra });
@@ -87,17 +75,47 @@
     chrome.runtime.sendMessage({ type: 'NOTIFY', title, message }).catch(() => {});
   }
 
-  function getVisibleProgressBars() {
-    const vh = window.innerHeight;
-    const bars = [];
+  function getProgressBarRows() {
+    const scroller = findFeedScroller();
+    const sr = scroller === document.scrollingElement || scroller === document.documentElement
+      ? { top: 0, bottom: window.innerHeight }
+      : scroller.getBoundingClientRect();
+    const rows = new Map();
+
     for (const el of document.querySelectorAll('div[style*="scaleX"], span[style*="scaleX"]')) {
       const r = el.getBoundingClientRect();
-      if (r.top < 80 || r.bottom > vh || r.height < 2 || r.height > 10) continue;
+      if (r.height < 2 || r.height > 10) continue;
+      if (r.bottom < sr.top - 10 || r.top > sr.bottom + 10) continue;
       const m = (el.getAttribute('style') || '').match(/scaleX\(\s*([0-9.]+)\s*\)/i);
       if (!m) continue;
-      bars.push(parseFloat(m[1]));
+      const key = Math.round(r.top / 16);
+      if (!rows.has(key)) rows.set(key, { top: r.top, values: [] });
+      rows.get(key).values.push(parseFloat(m[1]));
     }
-    return bars;
+
+    return [...rows.values()].sort((a, b) => a.top - b.top);
+  }
+
+  function computeScrollStep(scroller) {
+    // Точный шаг между соседними постами по реальным полоскам scaleX (напр. -565, 84, 733, 1382 -> ~649px)
+    const tops = [...document.querySelectorAll('div[style*="scaleX"], span[style*="scaleX"]')]
+      .map((el) => el.getBoundingClientRect().top)
+      .sort((a, b) => a - b);
+    const uniqueTops = [];
+    for (const t of tops) {
+      if (uniqueTops.length === 0 || t - uniqueTops[uniqueTops.length - 1] > 100) {
+        uniqueTops.push(t);
+      }
+    }
+    if (uniqueTops.length >= 2) {
+      const diffs = [];
+      for (let i = 1; i < uniqueTops.length; i++) {
+        const d = Math.round(uniqueTops[i] - uniqueTops[i - 1]);
+        if (d >= 350 && d <= 1200) diffs.push(d);
+      }
+      if (diffs.length > 0) return diffs[0];
+    }
+    return Math.max(450, Math.round((scroller.clientHeight || window.innerHeight) + 24));
   }
 
   async function waitForCurrentPostFinish(postIdx) {
@@ -105,39 +123,49 @@
     let maxSeen = 0;
     let sawBars = false;
     let lastBarCount = 0;
+    let lastSnapshot = '';
 
     while (Date.now() - start < MAX_POST_WAIT_MS) {
       if (isCaptchaPresent()) return 'captcha';
       forceMuteAll();
 
-      const bars = getVisibleProgressBars();
+      const rows = getProgressBarRows();
       const elapsed = Date.now() - start;
 
-      if (bars.length > 0) {
+      if (rows.length > 0) {
         sawBars = true;
+        // Берём СТРОГО один активный пост (нижний видимый ряд в пределах скроллера —
+        // если сверху торчит старый застывший пост на top=84, он не мешает!)
+        const activeRow = rows[rows.length - 1];
+        const bars = activeRow.values;
         lastBarCount = bars.length;
         const avg = bars.reduce((a, b) => a + b, 0) / bars.length;
-        const allFull = bars.every((v) => v >= 0.97);
+        const allFull = bars.every((v) => v >= 0.96);
         const lastVal = bars[bars.length - 1];
+        const snap = bars.map((v) => v.toFixed(3)).join(',');
 
         if (elapsed >= MIN_VIEW_MS) {
-          // 1) Все полоски (1, 2 или 3) дошли до конца
+          // 1) Все полоски (1, 2 или 3) этого поста дошли до конца
           if (allFull) {
             log(`Пост ${postIdx}: все полоски дошли до конца (${bars.length})`);
             await sleep(400);
             return 'done';
           }
-          // 2) Одиночное/финальное видео дошло >= 0.98
-          if (bars.length === 1 && lastVal >= 0.98) {
+          // 2) Единственная полоска этого поста дошла >= 0.97
+          if (bars.length === 1 && lastVal >= 0.97) {
             log(`Пост ${postIdx}: полоска дошла до ${lastVal.toFixed(2)}`);
             await sleep(400);
             return 'done';
           }
-          // 3) Пост зациклился (средний прогресс был >= 0.80 и резко сбросился <= 0.15)
-          if (maxSeen >= 0.80 && avg <= 0.15) {
+          // 3) Видео зациклилось (было >= 0.70 и сбросилось <= 0.15)
+          if (maxSeen >= 0.70 && avg <= 0.15) {
             log(`Пост ${postIdx}: видео закончилось и пошло по кругу`);
             return 'looped';
           }
+        }
+
+        if (snap !== lastSnapshot) {
+          lastSnapshot = snap;
         }
         if (avg > maxSeen) maxSeen = avg;
       } else if (!sawBars && elapsed >= 12000) {
