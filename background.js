@@ -496,6 +496,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         notify(`Найден ${msg.name || 'зверёк'}!`, `Открываю ссылку${from}...`);
       }
       sendResponse({ ok: true });
+    } else if (msg.type === 'MUTE_CURRENT_TAB') {
+      if (sender?.tab?.id) {
+        await chrome.tabs.update(sender.tab.id, { muted: true }).catch(() => {});
+      }
+      sendResponse({ ok: true });
     } else if (msg.type === 'OPEN_FEED_IF_NEEDED') {
       const data = await getStorage();
       const today = todayKey();

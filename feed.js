@@ -208,7 +208,10 @@
     debugMode = Boolean(data.settings?.debug);
     enabledMute = data.settings?.autoFeedAfterLive !== false;
 
-    // Звук глушим всегда на /feed, пока опция включена
+    // Звук глушим всегда на /feed, пока опция включена (в т.ч. на уровне вкладки Chrome)
+    if (enabledMute) {
+      chrome.runtime.sendMessage({ type: 'MUTE_CURRENT_TAB' }).catch(() => {});
+    }
     forceMuteAll();
     setInterval(forceMuteAll, MUTE_POLL_MS);
 
@@ -218,8 +221,9 @@
     observer.observe(document.documentElement, { childList: true, subtree: true });
 
     const today = todayKey();
-    if (data.feedRunRequested && data.lastFeedDate !== today) {
-      log('Получен запрос на просмотр 10 обзоров (/feed)');
+    const shouldAutoRun = (data.feedRunRequested || enabledMute) && data.lastFeedDate !== today;
+    if (shouldAutoRun) {
+      log('Автозапуск просмотра 10 обзоров (/feed)');
       setTimeout(runFeedWatch, 2500);
     }
   }
